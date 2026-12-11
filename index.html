@@ -92,13 +92,33 @@
         <!-- ALL MARKET ITEMS -->
 
         <section id="items" class="tab-content">
+            
             <h2>Commodity Directory</h2>
 
-            <input
-                type="search"
-                id="item-search"
-                placeholder="Search commodities..."
-            >
+            <div class="market-period-filters">
+
+                <button type="button" data-period="1">
+                    1D
+                </button>
+
+                <button type="button" data-period="7" class="active">
+                    7D
+                </button>
+
+                <button type="button" data-period="30">
+                    1M
+                </button>
+
+            </div>
+
+            <p id="market-period-description">
+                Market valuation: Last 7 days
+            </p>
+
+            <input type="search" id="item-search"
+                   placeholder="Search commodities...">
+
+
 
             <div class="table-container">
                 <table id="market-table">
