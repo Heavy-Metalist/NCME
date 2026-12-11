@@ -382,6 +382,99 @@ def build_market_valuations(data):
 
 
 
+def build_period_valuations(data):
+
+    print("\n--- NCME MULTI-PERIOD VALUATIONS ---")
+
+    generated = data["generated"] / 1000
+
+    results = {}
+
+    for days in VALUATION_PERIODS:
+
+        current_cutoff = generated - (days * 86400)
+        previous_cutoff = generated - (days * 2 * 86400)
+
+        current_prices = defaultdict(list)
+        previous_prices = defaultdict(list)
+
+        for trade in data["trades"]:
+
+            timestamp = trade[0]
+            item = trade[1]
+            direction = trade[3]
+            quantity = trade[4]
+            total_price = trade[5]
+
+            if direction != "s":
+                continue
+
+            if quantity <= 0 or total_price <= 0:
+                continue
+
+            if timestamp > generated:
+                continue
+
+            unit_price = calculate_unit_price(
+                total_price, quantity
+            )
+
+            if timestamp >= current_cutoff:
+
+                current_prices[item].append(unit_price)
+
+            elif timestamp >= previous_cutoff:
+
+                previous_prices[item].append(unit_price)
+
+        period_items = {}
+
+        for item_id in data["items"]:
+
+            current = current_prices[item_id]
+            previous = previous_prices[item_id]
+
+            current_price = (
+                float(median(current)) if current else None
+            )
+
+            previous_price = (
+                float(median(previous)) if previous else None
+            )
+
+            stack_price = (
+                float(calculate_stack_price(current_price))
+                if current_price is not None else None
+            )
+
+            price_change = None
+
+            if days != 30 and current_price is not None:
+
+                price_change = calculate_price_change(
+                    current_price, previous_price
+                )
+
+            period_items[item_id] = {
+                "unit_price": current_price,
+                "stack_price": stack_price,
+                "price_change": price_change,
+                "transactions": len(current)
+            }
+
+        results[str(days)] = period_items
+
+        active = sum(
+            1 for item in period_items.values()
+            if item["unit_price"] is not None
+        )
+
+        print(f"{days}D: {active} active commodities")
+
+    return results
+
+
+
 def build_price_history(data):
 
     print("\n--- NCME HISTORICAL PRICE ENGINE ---")
@@ -647,7 +740,7 @@ def build_market_trends(data, valuations):
 
 
 
-def export_market_data(data, valuations, history, trends):
+def export_market_data(data, valuations, history, trends, period_valuations):
 
     print("\n--- NCME DATA EXPORT ---")
 
@@ -712,7 +805,7 @@ def export_market_data(data, valuations, history, trends):
         ),
 
         "history": history,
-
+"period_valuations": period_valuations,
         "trends": trends
     }
 
@@ -743,7 +836,15 @@ def export_market_data(data, valuations, history, trends):
         exported = json.load(file)
 
     assert len(exported["items"]) == len(valuations)
+for days in VALUATION_PERIODS:
 
+    period = exported["period_valuations"][str(days)]
+
+    assert len(period) == len(valuations), (
+        f"Missing commodities in {days}D valuations"
+    )
+
+print("Multi-period valuation validation: PASSED")
     print(f"Output file: {OUTPUT_FILE}")
 
     print(
@@ -769,17 +870,12 @@ def main():
     test_calculations()
 
     valuations = build_market_valuations(data)
-
+period_valuations = build_period_valuations(data)
     history = build_price_history(data)
 
     trends = build_market_trends(data, valuations)
 
-    export_market_data(
-        data,
-        valuations,
-        history,
-        trends
-    )
+   export_market_data(data, valuations, history, trends, period_valuations)
 
     print("\nNCME ENGINE SUCCESS")
 
