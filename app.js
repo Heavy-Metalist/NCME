@@ -101,6 +101,7 @@ async function loadMarketData() {
         updateOverview();
 renderMarketTable();
 populateItemSelector();
+renderMarketTrends();
 
         console.log("NCME MARKET DATA LOADED", data);
 
@@ -500,6 +501,96 @@ function initializePriceHistory() {
                 renderPriceChart();
             });
         });
+}
+
+// =========================================
+// MARKET TRENDS
+// =========================================
+
+function renderTrendList(containerId, items, metric) {
+
+    const container = document.getElementById(containerId);
+
+    container.replaceChildren();
+
+    if (!items || items.length === 0) {
+
+        const message = document.createElement("p");
+
+        message.textContent = "Insufficient trading data.";
+        message.className = "neutral";
+
+        container.appendChild(message);
+
+        return;
+    }
+
+    items.forEach((item, index) => {
+
+        const row = document.createElement("div");
+
+        row.className = "trend-row";
+
+        const name = document.createElement("span");
+
+        name.textContent = `${index + 1}. ${item.name}`;
+
+        const value = document.createElement("span");
+
+        if (metric === "transactions_7d") {
+
+            value.textContent =
+                `${formatNumber(item[metric], 0)} trades`;
+
+            value.className = "market-price";
+
+        } else {
+
+            value.textContent = formatPriceChange(
+                item[metric]
+            );
+
+            value.className =
+                item[metric] > 0 ? "positive" :
+                item[metric] < 0 ? "negative" :
+                "neutral";
+        }
+
+        row.append(name, value);
+
+        container.appendChild(row);
+    });
+}
+
+function renderMarketTrends() {
+
+    if (!state.marketData) return;
+
+    const trends = state.marketData.trends;
+
+    renderTrendList(
+        "most-traded",
+        trends.most_traded,
+        "transactions_7d"
+    );
+
+    renderTrendList(
+        "rising-demand",
+        trends.rising_demand,
+        "volume_change_7d"
+    );
+
+    renderTrendList(
+        "top-gainers",
+        trends.top_gainers,
+        "price_change_7d"
+    );
+
+    renderTrendList(
+        "top-losers",
+        trends.top_losers,
+        "price_change_7d"
+    );
 }
 
 function initializeApp() {
