@@ -18,7 +18,8 @@ const state = {
     selectedItem: null,
     selectedRange: 7,
     chart: null,
-    lastUpdated: null
+    lastUpdated: null,
+    marketPeriod: "7"
 };
 
 // =========================================
@@ -159,17 +160,18 @@ function formatPriceChange(value) {
     return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
+
 function renderMarketTable() {
 
     if (!state.marketData) return;
 
-    const tableBody = document.getElementById(
-        "market-table-body"
-    );
+    const tableBody = document.getElementById("market-table-body");
 
-    const search = document.getElementById(
-        "item-search"
-    ).value.toLowerCase().trim();
+    const search = document.getElementById("item-search")
+        .value.toLowerCase().trim();
+
+    const periodData =
+        state.marketData.period_valuations?.[state.marketPeriod] || {};
 
     const items = state.marketData.items.filter(item =>
 
@@ -182,31 +184,45 @@ function renderMarketTable() {
 
     items.forEach(item => {
 
+        const valuation = periodData[item.id];
+
+        const stackPrice = valuation
+            ? valuation.stack_price
+            : null;
+
+        const priceChange = valuation
+            ? valuation.price_change
+            : null;
+
         const row = document.createElement("tr");
 
         const name = document.createElement("td");
+
         name.textContent = item.name;
-makeCommodityClickable(name, item);
+
+        makeCommodityClickable(name, item);
+
         const quantity = document.createElement("td");
+
         quantity.textContent = item.reference_quantity;
 
         const price = document.createElement("td");
+
         price.className = "market-price";
 
-        price.textContent = item.stack_price === null
+        price.textContent = stackPrice === null
             ? "No recent trades"
-            : `${formatNumber(item.stack_price, 4)} GN`;
+            : `${formatNumber(stackPrice, 4)} GN`;
 
         const change = document.createElement("td");
 
-        change.textContent = formatPriceChange(
-            item.price_change_7d
-        );
+        change.textContent = formatPriceChange(priceChange);
 
-        change.className =
-            item.price_change_7d > 0 ? "positive" :
-            item.price_change_7d < 0 ? "negative" :
-            "neutral";
+        change.className = priceChange > 0
+            ? "positive"
+            : priceChange < 0
+                ? "negative"
+                : "neutral";
 
         row.append(name, quantity, price, change);
 
@@ -225,6 +241,8 @@ makeCommodityClickable(name, item);
         tableBody.appendChild(row);
     }
 }
+
+
 
 function initializeMarketSearch() {
 
@@ -920,22 +938,73 @@ function makeCommodityClickable(element, item) {
     });
 }
 
+
+function initializeMarketPeriods() {
+
+    const buttons = document.querySelectorAll(
+        ".market-period-filters button"
+    );
+
+    const description = document.getElementById(
+        "market-period-description"
+    );
+
+    const labels = {
+        "1": "Last 24 hours",
+        "7": "Last 7 days",
+        "30": "Last 30 days"
+    };
+
+    buttons.forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            state.marketPeriod = button.dataset.period;
+
+            buttons.forEach(btn => {
+
+                btn.classList.toggle(
+                    "active",
+                    btn.dataset.period === state.marketPeriod
+                );
+            });
+
+            description.textContent =
+                `Market valuation: ${labels[state.marketPeriod]}`;
+
+            const changeHeader = document.querySelector(
+                "#market-table thead th:last-child"
+            );
+
+            const periodLabel = state.marketPeriod === "30"
+                ? "1M"
+                : `${state.marketPeriod}D`;
+
+            changeHeader.textContent =
+                `${periodLabel} Change`;
+
+            renderMarketTable();
+        });
+    });
+}
+
+
+
 function initializeApp() {
 
     console.log("NCME application initialized.");
 
     initializeTabs();
-initializeMarketSearch();
-initializePriceHistory();
-initializeTradeCalculator();
+    initializeMarketSearch();
+    initializeMarketPeriods();
+    initializePriceHistory();
+    initializeTradeCalculator();
 
     loadMarketData();
 
-    setInterval(
-        loadMarketData,
-        CONFIG.refreshInterval
-    );
+    setInterval(loadMarketData, CONFIG.refreshInterval);
 }
+
 
 document.addEventListener(
     "DOMContentLoaded",
