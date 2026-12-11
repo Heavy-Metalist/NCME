@@ -241,11 +241,51 @@ def test_calculations():
 # 7. APPLICATION ENTRY POINT
 # =========================================
 
+def inspect_bulk_transactions(data):
+
+    print("\n--- BULK TRANSACTION SAMPLES ---")
+
+    commodities = [
+        "minecraft:sand",
+        "minecraft:iron_ingot",
+        "minecraft:oak_log",
+        "minecraft:diamond",
+        "minecraft:wheat"
+    ]
+
+    for item in commodities:
+
+        print(f"\nCommodity: {item}")
+
+        matches = [
+            trade for trade in data["trades"]
+            if trade[1] == item and trade[4] >= 16
+        ]
+
+        for trade in matches[-5:]:
+            print(trade[:6])
+
+    print("\n--- RECENT HISTORICAL RECORDS ---")
+
+    for item in commodities:
+
+        print(f"\nCommodity: {item}")
+
+        matches = [
+            record for record in data["days"]
+            if record[1] == item
+        ]
+
+        for record in matches[-5:]:
+            print(record)
+
+
 def main():
 
     data = load_market_data()
 
     inspect_market_data(data)
+    inspect_bulk_transactions(data)
     test_calculations()
 
     print("\nNCME ENGINE SUCCESS")
