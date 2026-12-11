@@ -399,3 +399,227 @@ footer p:first-child {
         padding: 12px;
     }
 }
+
+/* =========================================
+   NCME FLOATING TRADE CALCULATOR
+   ========================================= */
+
+.trade-calculator {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 360px;
+    max-width: calc(100vw - 24px);
+    background: var(--panel);
+    border: 1px solid var(--gold);
+    border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    z-index: 1000;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+/* Calculator header */
+
+.calculator-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 14px 18px;
+    background: var(--panel);
+    color: var(--gold);
+    border: none;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.calculator-toggle:hover {
+    background: var(--panel-hover);
+}
+
+#calculator-arrow {
+    font-size: 12px;
+}
+
+/* Expandable content */
+
+.calculator-content {
+    padding: 16px;
+    border-top: 1px solid var(--border);
+    max-height: calc(100dvh - 100px);
+    overflow-y: auto;
+}
+
+.calculator-content[hidden] {
+    display: none !important;
+}
+
+.calculator-description {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0 0 16px;
+}
+
+.calculator-content label {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin: 12px 0 6px;
+}
+
+/* Input fields */
+
+.calculator-content select,
+.calculator-content input {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--background);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 14px;
+}
+
+.calculator-content select:focus,
+.calculator-content input:focus {
+    outline: 1px solid var(--gold);
+    border-color: var(--gold);
+}
+
+/* Quantity shortcuts */
+
+.calculator-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+}
+
+.calculator-presets button {
+    flex: 1;
+    background: var(--background);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 6px;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.calculator-presets button:hover {
+    color: var(--gold);
+    border-color: var(--gold);
+}
+
+#calculator-stacks {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 10px 0;
+}
+
+/* Market valuation */
+
+.calculator-valuation {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+}
+
+.calculator-valuation span {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+#calculator-stack-price {
+    font-size: 16px;
+    color: var(--gold);
+}
+
+#calculator-total {
+    color: var(--gold);
+    font-size: 26px;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Currency breakdown */
+
+.calculator-currency {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 14px;
+}
+
+.currency-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 10px 3px;
+    min-width: 0;
+}
+
+.currency-card strong {
+    color: var(--gold);
+    font-size: 22px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.currency-card span {
+    color: var(--muted);
+    font-size: 10px;
+    margin-top: 4px;
+}
+
+/* Payment information */
+
+#calculator-payment {
+    color: var(--gold);
+    font-size: 12px;
+    margin: 12px 0;
+    line-height: 1.5;
+}
+
+.calculator-disclaimer {
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.5;
+    margin: 10px 0 0;
+}
+
+/* Prevent collapsed calculator
+   from covering the footer */
+
+body {
+    padding-bottom: 80px;
+}
+
+/* Mobile compatibility */
+
+@media (max-width: 480px) {
+
+    .trade-calculator {
+        bottom: 10px;
+        width: 360px;
+    }
+
+    .calculator-content {
+        padding: 12px;
+    }
+
+    .currency-card strong {
+        font-size: 19px;
+    }
+}
