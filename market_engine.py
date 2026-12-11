@@ -835,18 +835,19 @@ def export_market_data(data, valuations, history, trends, period_valuations):
 
         exported = json.load(file)
 
-    assert len(exported["items"]) == len(valuations)
-for days in VALUATION_PERIODS:
+        assert len(exported["items"]) == len(valuations)
 
-    period = exported["period_valuations"][str(days)]
+    for days in VALUATION_PERIODS:
 
-    assert len(period) == len(valuations), (
-        f"Missing commodities in {days}D valuations"
-    )
+        period = exported["period_valuations"][str(days)]
 
-print("Multi-period valuation validation: PASSED")
+        assert len(period) == len(valuations), (
+            f"Missing commodities in {days}D valuations"
+        )
+
+    print("Multi-period valuation validation: PASSED")
+
     print(f"Output file: {OUTPUT_FILE}")
-
     print(
         f"File size: "
         f"{OUTPUT_FILE.stat().st_size / 1024:.2f} KB"
