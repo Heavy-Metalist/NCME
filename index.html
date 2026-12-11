@@ -122,14 +122,32 @@
 
             <div class="table-container">
                 <table id="market-table">
+                    
                     <thead>
                         <tr>
-                            <th>Commodity</th>
-                            <th>Stack Size</th>
-                            <th>Market Price</th>
-                            <th>7D Change</th>
+                            <th aria-sort="ascending">
+                                <button type="button" class="sort-header active" data-sort="name">
+                                    Commodity ▲
+                                </button>
+                            </th>
+
+                            <th>Quantity</th>
+
+                            <th>
+                                <button type="button" class="sort-header" data-sort="stack_price">
+                                    Market Price ↕
+                                </button>
+                            </th>
+
+                            <th>
+                                <button type="button" class="sort-header" data-sort="price_change" id="period-change-header">
+                                    7D Change ↕
+                                </button>
+                            </th>
                         </tr>
                     </thead>
+
+
                     <tbody id="market-table-body"></tbody>
                 </table>
             </div>
