@@ -102,6 +102,7 @@ async function loadMarketData() {
 renderMarketTable();
 populateItemSelector();
 renderMarketTrends();
+populateCalculatorSelector();
 
         console.log("NCME MARKET DATA LOADED", data);
 
@@ -593,6 +594,259 @@ function renderMarketTrends() {
     );
 }
 
+// =========================================
+// NCME TRADE CALCULATOR
+// =========================================
+
+function populateCalculatorSelector() {
+
+    const selector = document.getElementById(
+        "calculator-item"
+    );
+
+    const previousSelection = selector.value;
+
+    selector.replaceChildren();
+
+    const placeholder = document.createElement("option");
+
+    placeholder.value = "";
+    placeholder.textContent = "Select a commodity";
+
+    selector.appendChild(placeholder);
+
+    state.marketData.items.forEach(item => {
+
+        const option = document.createElement("option");
+
+        option.value = item.id;
+
+        option.textContent = item.stack_price === null
+            ? `${item.name} (No recent trades)`
+            : item.name;
+
+        option.disabled = item.stack_price === null;
+
+        selector.appendChild(option);
+    });
+
+    selector.value =
+        previousSelection || "minecraft:iron_ingot";
+
+    updateTradeCalculator();
+}
+
+function resetCalculatorResults() {
+
+    document.getElementById(
+        "calculator-stack-price"
+    ).textContent = "-- GN";
+
+    document.getElementById(
+        "calculator-total"
+    ).textContent = "-- GN";
+
+    ["blocks", "ingots", "nuggets", "coins"]
+        .forEach(currency => {
+
+            document.getElementById(
+                `calculator-${currency}`
+            ).textContent = "--";
+        });
+
+    document.getElementById(
+        "calculator-payment"
+    ).textContent = "";
+}
+
+function updateTradeCalculator() {
+
+    if (!state.marketData) return;
+
+    const itemId = document.getElementById(
+        "calculator-item"
+    ).value;
+
+    const quantity = Number(
+        document.getElementById(
+            "calculator-quantity"
+        ).value
+    );
+
+    const item = state.marketData.items.find(
+        item => item.id === itemId
+    );
+
+    const stacksDisplay = document.getElementById(
+        "calculator-stacks"
+    );
+
+    if (
+        !Number.isSafeInteger(quantity) ||
+        quantity < 1 ||
+        quantity > 1000000000
+    ) {
+
+        resetCalculatorResults();
+
+        stacksDisplay.textContent =
+            "Enter a valid whole-item quantity.";
+
+        return;
+    }
+
+    const stacks = Math.floor(quantity / 64);
+    const remainder = quantity % 64;
+
+    stacksDisplay.textContent =
+        `${formatNumber(stacks, 0)} stacks of 64` +
+        (remainder > 0 ? ` + ${remainder} items` : "");
+
+    if (!item || item.unit_price === null) {
+
+        resetCalculatorResults();
+
+        return;
+    }
+
+    // Estimated market value in gold nuggets
+
+    const totalNuggets = item.unit_price * quantity;
+
+    // Convert to the nearest gold coin
+
+    const totalCoins = Math.round(totalNuggets * 9);
+
+    if (!Number.isSafeInteger(totalCoins)) {
+
+        resetCalculatorResults();
+
+        stacksDisplay.textContent =
+            "Trade value exceeds calculation limits.";
+
+        return;
+    }
+
+    // Currency decomposition
+
+    const blocks = Math.floor(totalCoins / 729);
+
+    const ingots = Math.floor(
+        (totalCoins % 729) / 81
+    );
+
+    const nuggets = Math.floor(
+        (totalCoins % 81) / 9
+    );
+
+    const coins = totalCoins % 9;
+
+    // Update estimated prices
+
+    document.getElementById(
+        "calculator-stack-price"
+    ).textContent =
+        `${formatNumber(item.stack_price, 4)} GN`;
+
+    document.getElementById(
+        "calculator-total"
+    ).textContent =
+        `${formatNumber(totalNuggets, 4)} GN`;
+
+    // Update currency breakdown
+
+    document.getElementById(
+        "calculator-blocks"
+    ).textContent = formatNumber(blocks, 0);
+
+    document.getElementById(
+        "calculator-ingots"
+    ).textContent = ingots;
+
+    document.getElementById(
+        "calculator-nuggets"
+    ).textContent = nuggets;
+
+    document.getElementById(
+        "calculator-coins"
+    ).textContent = coins;
+
+    // Whole-nugget payment estimate
+
+    const payableNuggets = Math.max(
+        1,
+        Math.round(totalNuggets)
+    );
+
+    document.getElementById(
+        "calculator-payment"
+    ).textContent =
+        `Estimated whole-nugget payment: ` +
+        `${formatNumber(payableNuggets, 0)} GN`;
+}
+
+function initializeTradeCalculator() {
+
+    const toggle = document.getElementById(
+        "calculator-toggle"
+    );
+
+    const content = document.getElementById(
+        "calculator-content"
+    );
+
+    const arrow = document.getElementById(
+        "calculator-arrow"
+    );
+
+    // Expand and collapse calculator
+
+    toggle.addEventListener("click", () => {
+
+        content.hidden = !content.hidden;
+
+        toggle.setAttribute(
+            "aria-expanded",
+            String(!content.hidden)
+        );
+
+        arrow.textContent =
+            content.hidden ? "▲" : "▼";
+    });
+
+    // Commodity selection
+
+    document.getElementById("calculator-item")
+        .addEventListener(
+            "change",
+            updateTradeCalculator
+        );
+
+    // Quantity input
+
+    document.getElementById("calculator-quantity")
+        .addEventListener(
+            "input",
+            updateTradeCalculator
+        );
+
+    // Quantity shortcuts
+
+    document.querySelectorAll(
+        ".calculator-presets button"
+    ).forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            document.getElementById(
+                "calculator-quantity"
+            ).value = button.dataset.quantity;
+
+            updateTradeCalculator();
+        });
+    });
+}
+
 function initializeApp() {
 
     console.log("NCME application initialized.");
@@ -600,6 +854,7 @@ function initializeApp() {
     initializeTabs();
 initializeMarketSearch();
 initializePriceHistory();
+initializeTradeCalculator();
 
     loadMarketData();
 
