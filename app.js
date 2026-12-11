@@ -786,7 +786,7 @@ function updateTradeCalculator() {
         `${formatNumber(payableNuggets, 0)} GN`;
 }
 
-tializeTradeCalculator() {
+function initializeTradeCalculator() {
 
     const toggle = document.getElementById(
         "calculator-toggle"
