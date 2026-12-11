@@ -1,0 +1,70 @@
+
+name: NCME Market Synchronization
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ncme-market-sync
+  cancel-in-progress: false
+
+jobs:
+  sync-market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout NCME repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download market data
+        run: |
+          curl --fail --silent --show-error \
+            --connect-timeout 15 \
+            --max-time 60 \
+            "https://wiki.settlers-mc.org/data/market.json" \
+            --output /tmp/market.json
+
+      - name: Validate market data
+        run: |
+          python - <<'PY'
+          import json
+
+          with open("/tmp/market.json", encoding="utf-8") as file:
+              data = json.load(file)
+
+          required = {
+              "version": int,
+              "generated": int,
+              "items": dict,
+              "days": list,
+              "trades": list
+          }
+
+          for key, expected_type in required.items():
+              if key not in data:
+                  raise ValueError(f"Missing field: {key}")
+
+              if not isinstance(data[key], expected_type):
+                  raise ValueError(f"Invalid field type: {key}")
+
+          if not data["items"]:
+              raise ValueError("Market item directory is empty")
+
+          print("================================")
+          print("NCME MARKET CONNECTION SUCCESS")
+          print("================================")
+          print(f"API version: {data['version']}")
+          print(f"Registered items: {len(data['items'])}")
+          print(f"Historical records: {len(data['days'])}")
+          print(f"Transactions: {len(data['trades'])}")
+          print("JSON validation successful.")
+          PY
