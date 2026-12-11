@@ -186,7 +186,7 @@ function renderMarketTable() {
 
         const name = document.createElement("td");
         name.textContent = item.name;
-
+makeCommodityClickable(name, item);
         const quantity = document.createElement("td");
         quantity.textContent = item.reference_quantity;
 
@@ -226,7 +226,7 @@ function renderMarketTable() {
     }
 }
 
-function initializeMarketSearch() {
+tializeMarketSearch() {
 
     document.getElementById("item-search")
         .addEventListener("input", renderMarketTable);
@@ -466,7 +466,7 @@ function renderPriceChart() {
     });
 }
 
-function initializePriceHistory() {
+tializePriceHistory() {
 
     document.getElementById("item-selector")
         .addEventListener("change", event => {
@@ -535,7 +535,8 @@ function renderTrendList(containerId, items, metric) {
         const name = document.createElement("span");
 
         name.textContent = `${index + 1}. ${item.name}`;
-
+name.textContent = `${index + 1}. ${item.name}`;
+makeCommodityClickable(name, item);
         const value = document.createElement("span");
 
         if (metric === "transactions_7d") {
@@ -785,7 +786,7 @@ function updateTradeCalculator() {
         `${formatNumber(payableNuggets, 0)} GN`;
 }
 
-function initializeTradeCalculator() {
+tializeTradeCalculator() {
 
     const toggle = document.getElementById(
         "calculator-toggle"
@@ -844,6 +845,78 @@ function initializeTradeCalculator() {
 
             updateTradeCalculator();
         });
+    });
+}
+
+// =========================================
+// COMMODITY QUICK NAVIGATION
+// =========================================
+
+function openCommodityHistory(itemId) {
+
+    if (!state.marketData) return;
+
+    const item = state.marketData.items.find(
+        item => item.id === itemId
+    );
+
+    if (!item) return;
+
+    // Select the commodity
+
+    state.selectedItem = itemId;
+
+    document.getElementById("item-selector").value =
+        itemId;
+
+    // Switch to the Price History tab
+
+    const historyTab = document.querySelector(
+        '.tab[data-tab="history"]'
+    );
+
+    historyTab.click();
+
+    // Render the selected commodity chart
+
+    renderPriceChart();
+
+    // Scroll to the top of the page
+
+    window.scrollTo({
+        top: 0,
+        behavior: "smooth"
+    });
+}
+
+function makeCommodityClickable(element, item) {
+
+    element.classList.add("clickable-commodity");
+
+    element.tabIndex = 0;
+
+    element.setAttribute("role", "button");
+
+    element.setAttribute(
+        "aria-label",
+        `View ${item.name} price history`
+    );
+
+    element.title = `View ${item.name} price history`;
+
+    element.addEventListener("click", () => {
+
+        openCommodityHistory(item.id);
+    });
+
+    element.addEventListener("keydown", event => {
+
+        if (event.key === "Enter" || event.key === " ") {
+
+            event.preventDefault();
+
+            openCommodityHistory(item.id);
+        }
     });
 }
 
