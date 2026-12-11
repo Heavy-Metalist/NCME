@@ -691,3 +691,33 @@ body {
     margin-bottom: 16px;
 }
 
+/* =========================================
+   SORTABLE COMMODITY TABLE HEADERS
+   ========================================= */
+
+.sort-header {
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+    text-align: inherit;
+    transition: color 0.15s ease;
+}
+
+.sort-header:hover {
+    color: var(--gold);
+}
+
+.sort-header.active {
+    color: var(--gold);
+}
+
+.sort-header:focus-visible {
+    outline: 1px solid var(--gold);
+    outline-offset: 4px;
+    border-radius: 3px;
+}
+
+
