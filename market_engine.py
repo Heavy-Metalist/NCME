@@ -488,6 +488,164 @@ def build_price_history(data):
 
 
 
+def build_market_trends(data, valuations):
+
+    print("\n--- NCME MARKET TRENDS ---")
+
+    generated = data["generated"] / 1000
+
+    current_cutoff = generated - (7 * 86400)
+    previous_cutoff = generated - (14 * 86400)
+
+    previous_prices = defaultdict(list)
+    previous_volumes = defaultdict(int)
+    previous_transactions = defaultdict(int)
+
+    for trade in data["trades"]:
+
+        timestamp = trade[0]
+        item = trade[1]
+        direction = trade[3]
+        quantity = trade[4]
+        total_price = trade[5]
+
+        if direction != "s":
+            continue
+
+        if quantity <= 0 or total_price <= 0:
+            continue
+
+        if not previous_cutoff <= timestamp < current_cutoff:
+            continue
+
+        unit_price = calculate_unit_price(
+            total_price,
+            quantity
+        )
+
+        previous_prices[item].append(unit_price)
+        previous_volumes[item] += quantity
+        previous_transactions[item] += 1
+
+    for item in valuations:
+
+        item_id = item["id"]
+
+        old_prices = previous_prices[item_id]
+
+        previous_price = (
+            float(median(old_prices))
+            if old_prices
+            else None
+        )
+
+        current_price = item["unit_price"]
+
+        item["price_change_7d"] = (
+            calculate_price_change(
+                current_price,
+                previous_price
+            )
+            if current_price is not None
+            else None
+        )
+
+        item["volume_change_7d"] = (
+            calculate_price_change(
+                item["volume_7d"],
+                previous_volumes[item_id]
+            )
+        )
+
+        item["transaction_change_7d"] = (
+            calculate_price_change(
+                item["transactions_7d"],
+                previous_transactions[item_id]
+            )
+        )
+
+    active_items = [
+        item for item in valuations
+        if item["unit_price"] is not None
+    ]
+
+    # Require at least 5 transactions in both
+    # periods for percentage-based rankings.
+
+    comparable_items = [
+        item for item in active_items
+        if item["transactions_7d"] >= 5
+        and previous_transactions[item["id"]] >= 5
+        and item["price_change_7d"] is not None
+    ]
+
+    most_traded = sorted(
+        active_items,
+        key=lambda item: item["transactions_7d"],
+        reverse=True
+    )[:10]
+
+    top_gainers = sorted(
+        [
+            item for item in comparable_items
+            if item["price_change_7d"] > 0
+        ],
+        key=lambda item: item["price_change_7d"],
+        reverse=True
+    )[:10]
+
+    top_losers = sorted(
+        [
+            item for item in comparable_items
+            if item["price_change_7d"] < 0
+        ],
+        key=lambda item: item["price_change_7d"]
+    )[:10]
+
+    rising_demand = sorted(
+        [
+            item for item in comparable_items
+            if item["volume_change_7d"] is not None
+            and item["volume_change_7d"] > 0
+        ],
+        key=lambda item: item["volume_change_7d"],
+        reverse=True
+    )[:10]
+
+    print("\n--- TOP GAINERS ---")
+
+    for item in top_gainers:
+        print(
+            f"{item['name']} | "
+            f"{item['price_change_7d']:+.2f}%"
+        )
+
+    print("\n--- TOP LOSERS ---")
+
+    for item in top_losers:
+        print(
+            f"{item['name']} | "
+            f"{item['price_change_7d']:+.2f}%"
+        )
+
+    print("\n--- RISING TRADING VOLUME ---")
+
+    for item in rising_demand:
+        print(
+            f"{item['name']} | "
+            f"{item['volume_change_7d']:+.2f}%"
+        )
+
+    return {
+        "most_traded": most_traded,
+        "top_gainers": top_gainers,
+        "top_losers": top_losers,
+        "rising_demand": rising_demand
+    }
+
+
+
+
 def main():
 
     data = load_market_data()
@@ -498,6 +656,8 @@ def main():
     valuations = build_market_valuations(data)
 
     history = build_price_history(data)
+
+    trends = build_market_trends(data, valuations)
 
     print("\nNCME ENGINE SUCCESS")
 
