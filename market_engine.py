@@ -863,24 +863,35 @@ def export_market_data(data, valuations, history, trends, period_valuations):
     print("NCME DATA EXPORT SUCCESS")
 
 
+
 def main():
 
     data = load_market_data()
 
     inspect_market_data(data)
+
     test_calculations()
 
     valuations = build_market_valuations(data)
-period_valuations = build_period_valuations(data)
+
+    period_valuations = build_period_valuations(data)
+
     history = build_price_history(data)
 
     trends = build_market_trends(data, valuations)
 
-   export_market_data(data, valuations, history, trends, period_valuations)
+    export_market_data(
+        data,
+        valuations,
+        history,
+        trends,
+        period_valuations
+    )
 
     print("\nNCME ENGINE SUCCESS")
 
 
 if __name__ == "__main__":
     main()
+
 
