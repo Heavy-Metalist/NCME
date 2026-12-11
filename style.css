@@ -623,3 +623,24 @@ body {
         font-size: 19px;
     }
 }
+
+/* =========================================
+   CLICKABLE COMMODITIES
+   ========================================= */
+
+.clickable-commodity {
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+
+.clickable-commodity:hover {
+    color: var(--gold);
+    text-decoration: underline;
+}
+
+.clickable-commodity:focus-visible {
+    color: var(--gold);
+    outline: 1px solid var(--gold);
+    outline-offset: 3px;
+    border-radius: 3px;
+}
