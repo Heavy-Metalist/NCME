@@ -646,6 +646,120 @@ def build_market_trends(data, valuations):
 
 
 
+def export_market_data(data, valuations, history, trends):
+
+    print("\n--- NCME DATA EXPORT ---")
+
+    active_items = [
+        item for item in valuations
+        if item["unit_price"] is not None
+    ]
+
+    market = {
+        "version": 1,
+
+        "source": "Settlers Market",
+
+        "generated": data["generated"],
+
+        "currency": CURRENCY,
+
+        "reference_quantity": DEFAULT_STACK_SIZE,
+
+        "valuation_days": VALUATION_DAYS,
+
+        "methodology": {
+            "valuation": "7-day median unit price",
+            "transaction_side": "sell",
+            "history": "Daily median unit price",
+            "timezone": "UTC",
+            "trend_comparison": "7 days vs previous 7 days",
+            "minimum_trend_transactions": 5
+        },
+
+        "summary": {
+            "registered_items": len(valuations),
+
+            "active_items_7d": len(active_items),
+
+            "total_transactions": len(data["trades"]),
+
+            "transactions_7d": sum(
+                item["transactions_7d"]
+                for item in valuations
+            ),
+
+            "volume_7d": sum(
+                item["volume_7d"]
+                for item in valuations
+            ),
+
+            "turnover_7d": sum(
+                item["turnover_7d"]
+                for item in valuations
+            ),
+
+            "historical_points": sum(
+                len(records)
+                for records in history.values()
+            )
+        },
+
+        "items": sorted(
+            valuations,
+            key=lambda item: item["name"].lower()
+        ),
+
+        "history": history,
+
+        "trends": trends
+    }
+
+    OUTPUT_FILE.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    with OUTPUT_FILE.open(
+        "w",
+        encoding="utf-8"
+    ) as file:
+
+        json.dump(
+            market,
+            file,
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False
+        )
+
+    # Verify that the exported file is valid JSON
+
+    with OUTPUT_FILE.open(
+        encoding="utf-8"
+    ) as file:
+
+        exported = json.load(file)
+
+    assert len(exported["items"]) == len(valuations)
+
+    print(f"Output file: {OUTPUT_FILE}")
+
+    print(
+        f"File size: "
+        f"{OUTPUT_FILE.stat().st_size / 1024:.2f} KB"
+    )
+
+    print(
+        f"Exported commodities: "
+        f"{len(exported['items'])}"
+    )
+
+    print("JSON export validation successful.")
+
+    print("NCME DATA EXPORT SUCCESS")
+
+
 def main():
 
     data = load_market_data()
@@ -659,8 +773,16 @@ def main():
 
     trends = build_market_trends(data, valuations)
 
+    export_market_data(
+        data,
+        valuations,
+        history,
+        trends
+    )
+
     print("\nNCME ENGINE SUCCESS")
 
 
 if __name__ == "__main__":
     main()
+
