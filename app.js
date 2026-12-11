@@ -226,7 +226,7 @@ makeCommodityClickable(name, item);
     }
 }
 
-tializeMarketSearch() {
+function initializeMarketSearch() {
 
     document.getElementById("item-search")
         .addEventListener("input", renderMarketTable);
