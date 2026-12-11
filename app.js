@@ -13,13 +13,16 @@ const CONFIG = {
     defaultStackSize: 64
 };
 
+
 const state = {
     marketData: null,
     selectedItem: null,
     selectedRange: 7,
     chart: null,
     lastUpdated: null,
-    marketPeriod: "7"
+    marketPeriod: "7",
+    sortColumn: "name",
+    sortAscending: true
 };
 
 // =========================================
@@ -161,7 +164,49 @@ function formatPriceChange(value) {
 }
 
 
+
+// =========================================
+// COMMODITY SORTING ENGINE
+// =========================================
+
+function sortMarketItems(items, periodData) {
+
+    const column = state.sortColumn;
+
+    const direction = state.sortAscending ? 1 : -1;
+
+    return [...items].sort((a, b) => {
+
+        if (column === "name") {
+
+            return a.name.localeCompare(b.name) * direction;
+        }
+
+        const valueA = periodData[a.id]?.[column] ?? null;
+
+        const valueB = periodData[b.id]?.[column] ?? null;
+
+        // Missing market data always appears last
+
+        if (valueA === null && valueB === null) {
+
+            return a.name.localeCompare(b.name);
+        }
+
+        if (valueA === null) return 1;
+
+        if (valueB === null) return -1;
+
+        // Sort numerical values
+
+        return (valueA - valueB) * direction ||
+            a.name.localeCompare(b.name);
+    });
+}
+
+
 function renderMarketTable() {
+
 
     if (!state.marketData) return;
 
@@ -180,9 +225,12 @@ function renderMarketTable() {
 
     );
 
+    
     tableBody.replaceChildren();
 
-    items.forEach(item => {
+    const sortedItems = sortMarketItems(items, periodData);
+
+    sortedItems.forEach(item => {
 
         const valuation = periodData[item.id];
 
@@ -939,7 +987,78 @@ function makeCommodityClickable(element, item) {
 }
 
 
+
+function updateSortHeaders() {
+
+    const headers = document.querySelectorAll(".sort-header");
+
+    const labels = {
+        name: "Commodity",
+        stack_price: "Market Price",
+        price_change: state.marketPeriod === "30"
+            ? "1M Change"
+            : `${state.marketPeriod}D Change`
+    };
+
+    headers.forEach(button => {
+
+        const column = button.dataset.sort;
+
+        const active = column === state.sortColumn;
+
+        const arrow = active
+            ? (state.sortAscending ? "▲" : "▼")
+            : "↕";
+
+        button.textContent = `${labels[column]} ${arrow}`;
+
+        button.classList.toggle("active", active);
+
+        button.closest("th").setAttribute(
+            "aria-sort",
+            active
+                ? (state.sortAscending
+                    ? "ascending"
+                    : "descending")
+                : "none"
+        );
+    });
+}
+
+
+function initializeMarketSorting() {
+
+    const headers = document.querySelectorAll(".sort-header");
+
+    headers.forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            const column = button.dataset.sort;
+
+            if (state.sortColumn === column) {
+
+                state.sortAscending = !state.sortAscending;
+
+            } else {
+
+                state.sortColumn = column;
+
+                state.sortAscending = column === "name";
+            }
+
+            updateSortHeaders();
+
+            renderMarketTable();
+        });
+    });
+
+    updateSortHeaders();
+}
+
+
 function initializeMarketPeriods() {
+
 
     const buttons = document.querySelectorAll(
         ".market-period-filters button"
@@ -972,18 +1091,11 @@ function initializeMarketPeriods() {
             description.textContent =
                 `Market valuation: ${labels[state.marketPeriod]}`;
 
-            const changeHeader = document.querySelector(
-                "#market-table thead th:last-child"
-            );
-
-            const periodLabel = state.marketPeriod === "30"
-                ? "1M"
-                : `${state.marketPeriod}D`;
-
-            changeHeader.textContent =
-                `${periodLabel} Change`;
+            
+            updateSortHeaders();
 
             renderMarketTable();
+
         });
     });
 }
