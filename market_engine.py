@@ -280,13 +280,15 @@ def inspect_bulk_transactions(data):
             print(record)
 
 
+
 def main():
 
     data = load_market_data()
 
     inspect_market_data(data)
-    inspect_bulk_transactions(data)
     test_calculations()
+
+    valuations = build_market_valuations(data)
 
     print("\nNCME ENGINE SUCCESS")
 
