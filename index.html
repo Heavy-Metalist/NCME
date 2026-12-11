@@ -145,6 +145,118 @@
 
     </main>
 
+<!-- =========================================
+     NCME TRADE CALCULATOR
+     ========================================= -->
+
+<div id="trade-calculator" class="trade-calculator">
+
+    <button
+        id="calculator-toggle"
+        class="calculator-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="calculator-content">
+
+        <span>Trade Calculator</span>
+        <span id="calculator-arrow">▲</span>
+
+    </button>
+
+    <div id="calculator-content"
+         class="calculator-content"
+         hidden>
+
+        <p class="calculator-description">
+            Estimate the market value of your commodities.
+        </p>
+
+        <label for="calculator-item">
+            Commodity
+        </label>
+
+        <select id="calculator-item">
+            <option value="">Select a commodity</option>
+        </select>
+
+        <label for="calculator-quantity">
+            Quantity of items
+        </label>
+
+        <input
+            type="number"
+            id="calculator-quantity"
+            min="1"
+            max="1000000000"
+            step="1"
+            value="64">
+
+        <div class="calculator-presets">
+
+            <button type="button" data-quantity="64">64</button>
+            <button type="button" data-quantity="128">128</button>
+            <button type="button" data-quantity="256">256</button>
+            <button type="button" data-quantity="512">512</button>
+            <button type="button" data-quantity="1728">1728</button>
+
+        </div>
+
+        <p id="calculator-stacks">
+            1 stack of 64
+        </p>
+
+        <div class="calculator-valuation">
+
+            <span>Market price / 64</span>
+
+            <strong id="calculator-stack-price">
+                -- GN
+            </strong>
+
+            <span>Estimated trade value</span>
+
+            <h2 id="calculator-total">
+                -- GN
+            </h2>
+
+        </div>
+
+        <div class="calculator-currency">
+
+            <div class="currency-card">
+                <strong id="calculator-blocks">--</strong>
+                <span>Blocks</span>
+            </div>
+
+            <div class="currency-card">
+                <strong id="calculator-ingots">--</strong>
+                <span>Ingots</span>
+            </div>
+
+            <div class="currency-card">
+                <strong id="calculator-nuggets">--</strong>
+                <span>Nuggets</span>
+            </div>
+
+            <div class="currency-card">
+                <strong id="calculator-coins">--</strong>
+                <span>Coins</span>
+            </div>
+
+        </div>
+
+        <p id="calculator-payment"></p>
+
+        <p class="calculator-disclaimer">
+            Estimated value based on the 7-day median
+            market price. Currency breakdown rounded
+            to the nearest coin.
+        </p>
+
+    </div>
+
+</div>
+
     <footer>
         <p>NCME | New Constance Market Exchange</p>
         <p>Market intelligence for the citizens of New Constance.</p>
