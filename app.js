@@ -466,7 +466,7 @@ function renderPriceChart() {
     });
 }
 
-tializePriceHistory() {
+function initializePriceHistory() {
 
     document.getElementById("item-selector")
         .addEventListener("change", event => {
