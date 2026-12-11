@@ -19,6 +19,7 @@ SOURCE_FILE = Path("/tmp/market.json")
 OUTPUT_FILE = Path("data/market.json")
 
 VALUATION_DAYS = 7
+VALUATION_PERIODS = (1, 7, 30)
 DEFAULT_STACK_SIZE = 64
 CURRENCY = "GN"
 
