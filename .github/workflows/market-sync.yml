@@ -68,3 +68,7 @@ jobs:
           print(f"Transactions: {len(data['trades'])}")
           print("JSON validation successful.")
           PY
+
+      - name: Execute NCME market engine
+        run: |
+          python market_engine.py
