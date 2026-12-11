@@ -1,0 +1,156 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>NCME | New Constance Market Exchange</title>
+
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" defer></script>
+    <script src="app.js" defer></script>
+</head>
+
+<body>
+
+    <header>
+        <div class="branding">
+            <h1>NCME</h1>
+            <p>New Constance Market Exchange</p>
+        </div>
+
+        <div id="market-status">
+            Connecting to market...
+        </div>
+    </header>
+
+    <nav class="navigation">
+        <button class="tab active" data-tab="overview">Overview</button>
+        <button class="tab" data-tab="history">Price History</button>
+        <button class="tab" data-tab="items">All Items</button>
+        <button class="tab" data-tab="trending">Trending</button>
+    </nav>
+
+    <main>
+
+        <!-- MARKET OVERVIEW -->
+
+        <section id="overview" class="tab-content active">
+            <h2>Market Overview</h2>
+
+            <div class="market-stats">
+                <div class="stat-card">
+                    <h3>Market Items</h3>
+                    <p id="total-items">--</p>
+                </div>
+
+                <div class="stat-card">
+                    <h3>Transactions</h3>
+                    <p id="total-trades">--</p>
+                </div>
+
+                <div class="stat-card">
+                    <h3>Trading Volume</h3>
+                    <p id="total-volume">--</p>
+                </div>
+
+                <div class="stat-card">
+                    <h3>Market Turnover</h3>
+                    <p id="total-turnover">--</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- PRICE HISTORY -->
+
+        <section id="history" class="tab-content">
+            <h2>Commodity Price History</h2>
+
+            <select id="item-selector">
+                <option value="">Select a commodity</option>
+            </select>
+
+            <div class="price-display">
+                <h3 id="selected-item">--</h3>
+                <h2 id="current-price">-- GN</h2>
+                <span id="price-change">--%</span>
+            </div>
+
+            <div class="time-filters">
+                <button data-range="1">24H</button>
+                <button data-range="7">7D</button>
+                <button data-range="30">30D</button>
+                <button data-range="all">ALL</button>
+            </div>
+
+            <div class="chart-container">
+                <canvas id="price-chart"></canvas>
+            </div>
+        </section>
+
+        <!-- ALL MARKET ITEMS -->
+
+        <section id="items" class="tab-content">
+            <h2>Commodity Directory</h2>
+
+            <input
+                type="search"
+                id="item-search"
+                placeholder="Search commodities..."
+            >
+
+            <div class="table-container">
+                <table id="market-table">
+                    <thead>
+                        <tr>
+                            <th>Commodity</th>
+                            <th>Stack Size</th>
+                            <th>Market Price</th>
+                            <th>7D Change</th>
+                        </tr>
+                    </thead>
+                    <tbody id="market-table-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TRENDING COMMODITIES -->
+
+        <section id="trending" class="tab-content">
+            <h2>Market Trends</h2>
+
+            <div class="trending-grid">
+                <div class="trend-card">
+                    <h3>Most Traded</h3>
+                    <div id="most-traded"></div>
+                </div>
+
+                <div class="trend-card">
+                    <h3>Rising Demand</h3>
+                    <div id="rising-demand"></div>
+                </div>
+
+                <div class="trend-card">
+                    <h3>Top Gainers</h3>
+                    <div id="top-gainers"></div>
+                </div>
+
+                <div class="trend-card">
+                    <h3>Top Losers</h3>
+                    <div id="top-losers"></div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <footer>
+        <p>NCME | New Constance Market Exchange</p>
+        <p>Market intelligence for the citizens of New Constance.</p>
+        <p>Data provided by Settlers Market.</p>
+        <p id="last-updated">Last updated: --</p>
+    </footer>
+
+</body>
+</html>
