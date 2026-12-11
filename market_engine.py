@@ -281,6 +281,106 @@ def inspect_bulk_transactions(data):
 
 
 
+def build_market_valuations(data):
+
+    print("\n--- NCME MARKET VALUATIONS ---")
+
+    generated = data["generated"] / 1000
+    cutoff = generated - (VALUATION_DAYS * 86400)
+
+    prices = defaultdict(list)
+    volumes = defaultdict(int)
+    transactions = defaultdict(int)
+    turnover = defaultdict(Decimal)
+
+    for trade in data["trades"]:
+
+        timestamp = trade[0]
+        item = trade[1]
+        direction = trade[3]
+        quantity = trade[4]
+        total_price = trade[5]
+
+        if direction != "s":
+            continue
+
+        if timestamp < cutoff or timestamp > generated:
+            continue
+
+        if quantity <= 0 or total_price <= 0:
+            continue
+
+        unit_price = calculate_unit_price(
+            total_price,
+            quantity
+        )
+
+        prices[item].append(unit_price)
+        volumes[item] += quantity
+        transactions[item] += 1
+        turnover[item] += Decimal(str(total_price))
+
+    valuations = []
+
+    for item_id, item_name in data["items"].items():
+
+        item_prices = prices.get(item_id, [])
+
+        if item_prices:
+            unit_price = median(item_prices)
+            stack_price = calculate_stack_price(unit_price)
+        else:
+            unit_price = None
+            stack_price = None
+
+        valuations.append({
+            "id": item_id,
+            "name": item_name,
+            "unit_price": (
+                float(unit_price)
+                if unit_price is not None
+                else None
+            ),
+            "stack_price": (
+                float(stack_price)
+                if stack_price is not None
+                else None
+            ),
+            "reference_quantity": DEFAULT_STACK_SIZE,
+            "volume_7d": volumes[item_id],
+            "transactions_7d": transactions[item_id],
+            "turnover_7d": float(turnover[item_id])
+        })
+
+    active_items = [
+        item for item in valuations
+        if item["stack_price"] is not None
+    ]
+
+    print(f"Registered commodities: {len(valuations)}")
+    print(f"Commodities traded in 7 days: {len(active_items)}")
+
+    print("\n--- TOP 10 MOST TRADED COMMODITIES ---")
+
+    ranked = sorted(
+        active_items,
+        key=lambda item: item["transactions_7d"],
+        reverse=True
+    )
+
+    for item in ranked[:10]:
+
+        print(
+            f"{item['name']} | "
+            f"{item['stack_price']:.4f} GN / 64 | "
+            f"{item['transactions_7d']} transactions | "
+            f"{item['volume_7d']} items traded"
+        )
+
+    return valuations
+
+
+
 def main():
 
     data = load_market_data()
