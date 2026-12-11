@@ -644,3 +644,50 @@ body {
     outline-offset: 3px;
     border-radius: 3px;
 }
+
+/* =========================================
+   MARKET VALUATION PERIOD FILTERS
+   ========================================= */
+
+.market-period-filters {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+    margin-bottom: 12px;
+}
+
+.market-period-filters button {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 24px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.market-period-filters button:hover {
+    background: var(--panel-hover);
+    color: var(--gold);
+    border-color: var(--gold);
+}
+
+.market-period-filters button.active {
+    background: var(--gold);
+    color: var(--background);
+    border-color: var(--gold);
+}
+
+.market-period-filters button:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 3px;
+}
+
+#market-period-description {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 16px;
+}
+
