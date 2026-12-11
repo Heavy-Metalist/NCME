@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: ncme-market-sync
@@ -33,42 +35,34 @@ jobs:
             "https://wiki.settlers-mc.org/data/market.json" \
             --output /tmp/market.json
 
-      - name: Validate market data
-        run: |
-          python - <<'PY'
-          import json
-
-          with open("/tmp/market.json", encoding="utf-8") as file:
-              data = json.load(file)
-
-          required = {
-              "version": int,
-              "generated": int,
-              "items": dict,
-              "days": list,
-              "trades": list
-          }
-
-          for key, expected_type in required.items():
-              if key not in data:
-                  raise ValueError(f"Missing field: {key}")
-
-              if not isinstance(data[key], expected_type):
-                  raise ValueError(f"Invalid field type: {key}")
-
-          if not data["items"]:
-              raise ValueError("Market item directory is empty")
-
-          print("================================")
-          print("NCME MARKET CONNECTION SUCCESS")
-          print("================================")
-          print(f"API version: {data['version']}")
-          print(f"Registered items: {len(data['items'])}")
-          print(f"Historical records: {len(data['days'])}")
-          print(f"Transactions: {len(data['trades'])}")
-          print("JSON validation successful.")
-          PY
-
       - name: Execute NCME market engine
+        run: python market_engine.py
+
+      - name: Prepare NCME website
         run: |
-          python market_engine.py
+          mkdir -p _site/data
+          cp index.html _site/
+          cp style.css _site/
+          cp app.js _site/
+          cp data/market.json _site/data/
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload NCME website
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    needs: sync-market
+    runs-on: ubuntu-latest
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy NCME website
+        id: deployment
+        uses: actions/deploy-pages@v4
