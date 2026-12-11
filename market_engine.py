@@ -381,6 +381,113 @@ def build_market_valuations(data):
 
 
 
+def build_price_history(data):
+
+    print("\n--- NCME HISTORICAL PRICE ENGINE ---")
+
+    daily_prices = defaultdict(
+        lambda: defaultdict(list)
+    )
+
+    daily_volumes = defaultdict(
+        lambda: defaultdict(int)
+    )
+
+    daily_transactions = defaultdict(
+        lambda: defaultdict(int)
+    )
+
+    generated = data["generated"] / 1000
+
+    for trade in data["trades"]:
+
+        timestamp = trade[0]
+        item = trade[1]
+        direction = trade[3]
+        quantity = trade[4]
+        total_price = trade[5]
+
+        if direction != "s":
+            continue
+
+        if quantity <= 0 or total_price <= 0:
+            continue
+
+        if timestamp > generated:
+            continue
+
+        date = datetime.fromtimestamp(
+            timestamp,
+            tz=timezone.utc
+        ).strftime("%Y-%m-%d")
+
+        unit_price = calculate_unit_price(
+            total_price,
+            quantity
+        )
+
+        daily_prices[item][date].append(unit_price)
+
+        daily_volumes[item][date] += quantity
+
+        daily_transactions[item][date] += 1
+
+    history = {}
+
+    for item_id in data["items"]:
+
+        records = []
+
+        for date in sorted(daily_prices[item_id]):
+
+            prices = daily_prices[item_id][date]
+
+            median_price = median(prices)
+
+            records.append({
+                "date": date,
+                "price": float(
+                    calculate_stack_price(median_price)
+                ),
+                "low": float(
+                    calculate_stack_price(min(prices))
+                ),
+                "high": float(
+                    calculate_stack_price(max(prices))
+                ),
+                "volume": daily_volumes[item_id][date],
+                "transactions":
+                    daily_transactions[item_id][date]
+            })
+
+        history[item_id] = records
+
+    total_points = sum(
+        len(records)
+        for records in history.values()
+    )
+
+    print(f"Historical price points: {total_points}")
+
+    print("\n--- IRON INGOT PRICE HISTORY ---")
+
+    for record in history.get(
+        "minecraft:iron_ingot", []
+    )[-7:]:
+
+        print(
+            f"{record['date']} | "
+            f"{record['price']:.4f} GN / 64 | "
+            f"Low: {record['low']:.4f} | "
+            f"High: {record['high']:.4f} | "
+            f"Volume: {record['volume']}"
+        )
+
+    return history
+
+
+
+
 def main():
 
     data = load_market_data()
@@ -389,6 +496,8 @@ def main():
     test_calculations()
 
     valuations = build_market_valuations(data)
+
+    history = build_price_history(data)
 
     print("\nNCME ENGINE SUCCESS")
 
