@@ -27,16 +27,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Download market data
-        run: |
-          curl --fail --silent --show-error \
-            --connect-timeout 15 \
-            --max-time 60 \
-            "https://wiki.settlers-mc.org/data/market.json" \
-            --output /tmp/market.json
+      - name: Run validation and valuation tests
+        run: python -m unittest discover -s tests -v
 
-      - name: Execute NCME market engine
-        run: python market_engine.py
+      - name: Validate market and build public aggregates
+        shell: bash
+        run: |
+          set -euo pipefail
+          private=$(mktemp -d)
+          trap 'rm -rf -- "$private"' EXIT
+          export NCME_SOURCE="$private/source.json"
+          export NCME_PREVIOUS="$private/previous.json"
+          download() {
+            curl --fail --silent --show-error --retry 2 \
+              --connect-timeout 10 --max-time 30 --max-filesize 33554432 \
+              --output "$2" "$1"
+          }
+          download "https://heavy-metalist.github.io/NCME/data/market.json" "$NCME_PREVIOUS"
+          download "https://wiki.settlers-mc.org/data/market.json" "$NCME_SOURCE"
+          python market_engine.py
 
       - name: Prepare NCME website
         run: |

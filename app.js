@@ -106,7 +106,7 @@ async function loadMarketData() {
         renderMarketTrends();
         populateCalculatorSelector();
 
-        console.log("NCME MARKET DATA LOADED", data);
+        console.log("NCME market data loaded");
 
     } catch (error) {
 
