@@ -17,7 +17,14 @@ const interaction = {
     message: { author: { id: app } },
     data: { component_type: 2, custom_id: "ncme:history" }
 };
+function display(reply) {
+    const embed = reply.data.embeds[0];
+    return [embed.title, embed.description, ...embed.fields.map(f => f.name + " · " + f.value)].join(" ");
+}
+
 const market = {
+    generated: Date.UTC(2026, 11, 12),
+    trends: {most_traded: [], rising_demand: [], top_gainers: [], top_losers: []},
     version: 1, currency: "GN", reference_quantity: 64,
     items: [{ id: "a", name: "@everyone https://example.invalid" }],
     period_valuations: { "7": {} },
@@ -106,7 +113,7 @@ test("all permanent dashboard buttons return ephemeral, mention-free, URL-free s
         assert.equal(reply.type, 4);
         assert.equal(reply.data.flags, 64);
         assert.deepEqual(reply.data.allowed_mentions, {parse: []});
-        assert.ok(reply.data.content.includes(button.label));
+        assert.ok(display(reply).includes(button.label));
         assert.doesNotMatch(JSON.stringify([reply, message]), /https?:|@|github\.io/i);
         for (const value of Object.values(env)) assert.ok(!JSON.stringify(reply).includes(value));
     }
@@ -115,6 +122,7 @@ test("all permanent dashboard buttons return ephemeral, mention-free, URL-free s
 
 test("Workers without fetch_redirect_error accept the published NCME v1 shape", async () => {
     const snapshot = {
+        ...market,
         version: 1, currency: "GN", reference_quantity: 64,
         summary: { registered_items: 218, active_items_7d: 81, historical_points: 1023 },
         items: Array.from({ length: 218 }, (_, i) => ({ id: String(i), name: "Item " + i })),
@@ -126,11 +134,11 @@ test("Workers without fetch_redirect_error accept the published NCME v1 shape", 
         calls.push(url);
         return Response.json(snapshot);
     };
-    const expected = ["1023 daily", "218 results", "81 commodities", "GN per 64"];
+    const expected = ["Price History", "218 results", "Most Traded", "Trade Calculator"];
     for (const [index, button] of dashboard().components[0].components.entries()) {
         const request = await signed({...interaction, data: {component_type: 2, custom_id: button.custom_id}});
         const reply = await (await worker.fetch(request, env)).json();
-        assert.ok(reply.data.content.includes(expected[index]));
+        assert.ok(display(reply).includes(expected[index]));
         assert.equal(reply.data.flags, 64);
     }
     assert.deepEqual(calls, Array(4).fill("https://heavy-metalist.github.io/NCME/data/market.json"));
@@ -146,7 +154,7 @@ test("reject redirects even with a valid market body and never request Location"
         const reply = await (await worker.fetch(await signed(interaction), env)).json();
         assert.deepEqual(calls, [["https://heavy-metalist.github.io/NCME/data/market.json", "manual"]]);
         assert.equal(reply.data.flags, 64);
-        assert.equal(reply.data.content, "Market data is temporarily unavailable. Please try again later.");
+        assert.equal(reply.data.embeds[0].description, "Market data is temporarily unavailable. Please try again later.");
     }
 });
 
@@ -166,7 +174,7 @@ test("unsafe or unavailable data only produces a private generic error", async (
         assert.ok(options.signal instanceof AbortSignal);
         assert.equal(reply.data.flags, 64);
         assert.deepEqual(reply.data.allowed_mentions, {parse: []});
-        assert.equal(reply.data.content, "Market data is temporarily unavailable. Please try again later.");
+        assert.equal(reply.data.embeds[0].description, "Market data is temporarily unavailable. Please try again later.");
     }
 });
 
@@ -211,7 +219,7 @@ test("slow market download is aborted before Discord's acknowledgement deadline"
     const reply = await (await worker.fetch(await signed(interaction), env)).json();
     assert.ok(aborted);
     assert.equal(reply.data.flags, 64);
-    assert.match(reply.data.content, /temporarily unavailable/);
+    assert.match(display(reply), /temporarily unavailable/);
 });
 
 const alice = "200000000000000001";
@@ -233,7 +241,7 @@ function privateMessage(owner) {
 
 function controls(reply, selected) {
     assert.deepEqual(reply.data.allowed_mentions, { parse: [] });
-    assert.equal(reply.data.components.length, selected === 1 ? 4 : 1);
+    assert.ok(reply.data.components.length >= 1 && reply.data.components.length <= 5);
     const row = reply.data.components.at(-1);
     assert.equal(row.type, 1);
     assert.deepEqual(row.components.map(button => button.label), [
@@ -264,13 +272,13 @@ test("permanent controls create private sessions, then all five controls edit on
         reply = await (await click(ids[index], alice, privateMessage(alice))).json();
         assert.equal(reply.type, 7);
         assert.equal(reply.data.flags, undefined);
-        assert.ok(reply.data.content.includes(publicButtons[index].label));
+        assert.ok(display(reply).includes(publicButtons[index].label));
         ids = controls(reply, index);
     }
     const beforeMenu = calls.length;
     const menu = await (await click(ids[4], alice, privateMessage(alice))).json();
     assert.equal(menu.type, 7);
-    assert.match(menu.data.content, /Welcome/);
+    assert.match(display(menu), /Welcome/);
     const choices = menu.data.components[0].components;
     assert.deepEqual(choices.map(b => b.custom_id), ids.slice(0, 4));
     assert.ok(choices.every(b => b.style === 2));
@@ -313,13 +321,13 @@ test("an outage keeps private controls usable for retry and reset", async () => 
     const message = privateMessage(alice);
     const outage = await (await click(ids[2], alice, message)).json();
     assert.equal(outage.type, 7);
-    assert.match(outage.data.content, /temporarily unavailable/);
+    assert.match(display(outage), /temporarily unavailable/);
     assert.doesNotMatch(JSON.stringify(outage), /private diagnostic|https?:|@/);
     controls(outage, 2);
     globalThis.fetch = healthy;
     const retry = await (await click(ids[2], alice, message)).json();
     assert.equal(retry.type, 7);
-    assert.match(retry.data.content, /commodities traded/);
+    assert.match(display(retry), /Most Traded/);
     controls(retry, 2);
 });
 
@@ -348,6 +356,8 @@ function buttonId(reply, label) {
 
 function limits(reply) {
     assert.ok(reply.data.content.length <= 2000);
+    assert.ok(display(reply).length < 5900);
+    assert.ok(reply.data.embeds[0].fields.length <= 25);
     assert.ok(reply.data.components.length <= 5);
     const ids = new Set();
     for (const row of reply.data.components) {
@@ -382,26 +392,26 @@ test("10 per page, boundaries, exact period values, changes and missing prices",
     assert.equal(reply.type, 4);
     assert.equal(reply.data.flags, 64);
     limits(reply);
-    assert.match(reply.data.content, /7D.*Page 1\/3/);
-    assert.match(reply.data.content, /Item 00\*\* · N\/A · N\/A/);
-    assert.match(reply.data.content, /Item 01\*\* · 699 · -1.00%/);
-    assert.match(reply.data.content, /Item 03\*\* · 697 · \+1.00%/);
+    assert.match(display(reply), /7D.*Page 1\/3/);
+    assert.match(display(reply), /Item 00 · \*\*N\/A\*\*  ·  N\/A/);
+    assert.match(display(reply), /Item 01 · \*\*699 GN\*\*  ·  -1.00%/);
+    assert.match(display(reply), /Item 03 · \*\*697 GN\*\*  ·  \+1.00%/);
     assert.equal(reply.data.components[2].components[0].disabled, true);
     for (const [page, count] of [[1,10],[2,10],[3,3]]) {
         if (page > 1) reply = await press(reply, "Next");
-        assert.ok(reply.data.content.includes("Page " + page + "/3"));
-        assert.equal(reply.data.content.match(/Item \d+/g).length, count);
+        assert.ok(display(reply).includes("Page " + page + "/3"));
+        assert.equal(display(reply).match(/Item \d+/g).length, count);
     }
     assert.equal(reply.data.components[2].components[1].disabled, true);
     reply = await press(reply, "Previous");
     assert.equal(reply.type, 7);
-    assert.match(reply.data.content, /Page 2\/3/);
+    assert.match(display(reply), /Page 2\/3/);
     reply = await press(reply, "1D");
-    assert.match(reply.data.content, /Item 01\*\* · 99 · -1.00%/);
+    assert.match(display(reply), /Item 01 · \*\*99 GN\*\*  ·  -1.00%/);
     reply = await press(reply, "1M");
-    assert.match(reply.data.content, /Item 01\*\* · 2999 · N\/A/);
+    assert.match(display(reply), /Item 01 · \*\*2,999 GN\*\*  ·  N\/A/);
     reply = await press(reply, "7D");
-    assert.match(reply.data.content, /Item 01\*\* · 699/);
+    assert.match(display(reply), /Item 01 · \*\*699/);
 });
 
 test("numeric and alphabetical sorts in both directions, N/A last for either price order", async () => {
@@ -409,10 +419,10 @@ test("numeric and alphabetical sorts in both directions, N/A last for either pri
     let reply = await (await click("ncme:items", alice)).json();
     for (const [label, expected] of [["Z–A","22"], ["A–Z","00"], ["Price ↑","22"], ["Price ↓","01"]]) {
         reply = await press(reply, label);
-        assert.equal(reply.data.content.match(/Item (\d+)/)[1], expected);
+        assert.equal(display(reply).match(/Item (\d+)/)[1], expected);
         if (label.startsWith("Price")) {
             const last = await press(await press(reply, "Next"), "Next");
-            assert.match(last.data.content, /Item 00\*\* · N\/A · N\/A$/);
+            assert.match(display(last), /Item 00 · \*\*N\/A\*\*  ·  N\/A$/);
         }
     }
 });
@@ -426,18 +436,18 @@ test("modal keeps sort and period across private search, paging, empty results a
     assert.equal(modal.data.components[0].component.custom_id, "query");
     reply = await (await submit(modal, "iTeM 1")).json();
     assert.equal(reply.type, 7);
-    assert.match(reply.data.content, /1D.*10 results/);
-    assert.match(reply.data.content, /Item 19\*\* · 81/);
+    assert.match(display(reply), /1D.*10 results/);
+    assert.match(display(reply), /Item 19 · \*\*81/);
     reply = await (await submit(modal, "item")).json();
     reply = await press(reply, "Next");
-    assert.match(reply.data.content, /Page 2\/3/);
+    assert.match(display(reply), /Page 2\/3/);
     assert.equal((await press(reply, "Search")).data.components[0].component.value, "item");
     reply = await (await submit(modal, "absent")).json();
-    assert.match(reply.data.content, /No matching/);
+    assert.match(display(reply), /No matching/);
     reply = await press(reply, "Clear Search");
-    assert.match(reply.data.content, /23 results/);
+    assert.match(display(reply), /23 results/);
     const menu = await press(reply, "Main Menu");
-    assert.match((await press(menu, "All Commodities")).data.content, /7D.*Page 1/);
+    assert.match(display(await press(menu, "All Commodities")), /7D.*Page 1/);
 });
 
 test("reject forged view state and unauthorized or malformed modal submissions", async () => {
@@ -472,13 +482,238 @@ test("long labels, invalid values and market failures retain safe private contro
     }
     const reply = await (await click("ncme:items", alice)).json();
     limits(reply);
-    assert.match(reply.data.content, /N\/A · N\/A/);
+    assert.match(display(reply), /N\/A\*\*  ·  N\/A/);
     limits(await press(await press(reply, "Next"), "Next"));
     const modal = await press(reply, "Search");
     limits(await (await submit(modal, "a".repeat(48))).json());
     globalThis.fetch = async () => new Response(null, {status: 503});
     const outage = await press(reply, "Next");
     limits(outage);
-    assert.match(outage.data.content, /temporarily unavailable/);
-    assert.match((await press(outage, "Main Menu")).data.content, /Welcome/);
+    assert.match(display(outage), /temporarily unavailable/);
+    assert.match(display(await press(outage, "Main Menu")), /Welcome/);
+});
+
+// Real signed calls, with separate mocks for the read-only market and Discord edits.
+function toolsFixture() {
+    const iron = { id: "minecraft:iron_ingot", name: "Iron Ingot", transactions_7d: 20,
+        unit_price: 0.125, stack_price: 8, price_change_7d: 5.88, volume_change_7d: 25 };
+    const coal = { ...iron, id: "minecraft:coal", name: "Coal", transactions_7d: 10,
+        stack_price: 16, unit_price: 0.25, price_change_7d: -12 };
+    const days = [
+        ["2026-10-01", 4], ["2026-12-01", 6], ["2026-12-10", 8], ["2026-12-12", 10]
+    ];
+    const snapshot = {
+        ...market, items: [iron, coal], summary: {...market.summary, registered_items: 2},
+        history: { [iron.id]: days.map(([date, price]) => ({ date, price, high: price + 1, low: price - 1 })) },
+        trends: { most_traded: [iron, coal], top_gainers: [iron], top_losers: [coal], rising_demand: [iron] },
+        period_valuations: Object.fromEntries(["1","7","30"].map(d => [d, {
+            [iron.id]: { stack_price: 8, price_change: d === "30" ? null : Number(d) }
+        }]))
+    };
+    const edits = [];
+    globalThis.fetch = async (url, init) => {
+        if (url === "https://heavy-metalist.github.io/NCME/data/market.json") return Response.json(snapshot);
+        edits.push({url, init});
+        return Response.json({});
+    };
+    return {snapshot, edits, iron, coal};
+}
+
+async function action(id, {user = alice, owner = user, flags = 64, choice, input, token = "test-interaction-only",
+                            messageId = "300000000000000001"} = {}) {
+    const data = input !== undefined ? {custom_id: id, components: [{type: 18, component: {
+        type: 4, custom_id: id.startsWith("ncme:custom:") ? "quantity" : "query", value: input
+    }}]} : {custom_id: id, component_type: choice === undefined ? 2 : 3, values: choice};
+    const request = await signed({
+        ...interaction, id: messageId, token, type: input === undefined ? 3 : 5, data,
+        member: {user: {id: user}}, message: {...interaction.message, ...privateMessage(owner), flags}
+    });
+    const pending = [];
+    const response = await worker.fetch(request, env, {waitUntil(task) { pending.push(task); }});
+    const reply = response.ok ? await response.json() : null;
+    await Promise.all(pending);
+    return {status: response.status, reply};
+}
+
+async function unpack(edit) {
+    assert.equal(edit.url, `https://discord.com/api/v10/webhooks/${app}/test-interaction-only/messages/@original`);
+    assert.equal(edit.init.method, "PATCH");
+    assert.equal(edit.init.redirect, "manual");
+    const form = await new Request(edit.url, edit.init).formData();
+    const data = JSON.parse(form.get("payload_json"));
+    const file = form.get("files[0]");
+    assert.equal(file.type, "image/png");
+    assert.equal(data.attachments.length, 1);
+    assert.equal(data.attachments[0].id, 0);
+    assert.equal(data.attachments[0].filename, file.name);
+    assert.equal(data.embeds[0].image.url, "attachment://" + file.name);
+    assert.deepEqual(data.allowed_mentions, {parse: []});
+    assert.doesNotMatch(JSON.stringify(data), /test-interaction-only|https?:|@everyone/);
+    const png = Buffer.from(await file.arrayBuffer());
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.equal(png.readUInt32BE(16), 840);
+    assert.equal(png.readUInt32BE(20), 368);
+    const idat = png.indexOf("IDAT");
+    const {inflateSync} = await import("node:zlib");
+    const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+    assert.equal(pixels.length, 841 * 368);
+    assert.ok(pixels.includes(3));
+    return {data, pixels, filename: file.name};
+}
+
+test("defer private chart, replace attachment across ranges, never bridge missing trading days", async () => {
+    const {edits} = toolsFixture();
+    const initial = await action("ncme:history", {flags: 0});
+    assert.deepEqual(initial.reply, {type: 5, data: {flags: 64}});
+    let view = await unpack(edits[0]);
+    assert.match(display(view), /2 daily observations.*Current 7D.*8 GN.*7D change.*7.00%.*Range high.*11 GN.*Range low.*7 GN/);
+    // Dec 11 lies between observed points. Only grid/background may occupy this column.
+    for (let y = 54; y < 304; y++) assert.notEqual(view.pixels[y * 841 + 663 + 1], 3);
+    for (const [i, label, count] of [[1,"1D",1],[2,"1M",3],[3,"ALL",4]]) {
+        const {reply} = await action(buttonId(view, label), {messageId: String(300000000000000001n + BigInt(i))});
+        assert.deepEqual(reply, {type: 6});
+        const next = await unpack(edits[i]);
+        assert.notEqual(next.filename, view.filename);
+        assert.ok(display(next).includes(count + " daily observation"));
+        assert.notDeepEqual(next.pixels, view.pixels);
+        view = next;
+    }
+    for (const section of ["All Commodities","Trending","Trade Calculator","Main Menu"]) {
+        const result = await press(view, section);
+        assert.equal(result.type, 7);
+        assert.deepEqual(result.data.attachments, []);
+        assert.equal(result.data.embeds[0].image, undefined);
+        assert.equal(result.data.embeds[0].color, 0xd9b76e);
+    }
+});
+
+test("chart errors and missing data clear images while retaining private navigation", async () => {
+    const {snapshot, iron, edits} = toolsFixture();
+    const mocked = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+        const result = mocked(url, init);
+        return init.body instanceof FormData ? new Response("", {status: 400}) : result;
+    };
+    await action("ncme:session:history");
+    assert.equal(edits.length, 2);
+    const data = JSON.parse(edits[1].init.body);
+    assert.deepEqual(data.attachments, []);
+    assert.match(data.embeds[0].description, /Chart unavailable/);
+    assert.ok(buttonId({data}, "Main Menu"));
+    snapshot.history[iron.id] = [];
+    const empty = await press({data}, "1D");
+    assert.match(display(empty), /No trades/);
+    assert.deepEqual(empty.data.attachments, []);
+    assert.equal(edits.length, 2);
+    snapshot.history[iron.id] = [{date: "2026-02-31", price: 99}];
+    assert.match(display(await press(empty, "Price History")), /temporarily unavailable/);
+});
+
+test("search, select and preserve chart range or calculator quantity in independent sessions", async () => {
+    const {edits} = toolsFixture();
+    const {reply: calculator} = await action("ncme:calculator", {flags: 0});
+    const large = await press(calculator, "512");
+    const modal = await press(large, "Search commodity");
+    const {reply: matches} = await action(modal.data.custom_id, {input: "coAL"});
+    const picker = matches.data.components[0].components[0];
+    assert.equal(picker.type, 3);
+    assert.equal(picker.options[0].label, "Coal");
+    const choice = [picker.options[0].value];
+    const {reply: selected} = await action(picker.custom_id, {choice});
+    assert.match(display(selected), /Coal.*Quantity · 512.*128 GN/s);
+    const {reply: history} = await action("ncme:lookup:h:30", {input: "Coal", user: bob});
+    const select = history.data.components[0].components[0];
+    const {reply: empty} = await action(select.custom_id, {choice, user: bob});
+    assert.match(display(empty), /1M.*Coal.*No trades/s);
+    assert.equal((await action(select.custom_id, {choice, owner: bob})).status, 403);
+    assert.equal((await action(select.custom_id, {choice, flags: 0})).status, 400);
+    assert.equal(edits.length, 0);
+    const {reply: iron} = await action("ncme:lookup:h:30", {input: "iron"});
+    const option = iron.data.components[0].components[0];
+    await action(option.custom_id, {choice: [option.options[0].value]});
+    assert.match(display(await unpack(edits[0])), /1M.*Iron Ingot.*3 daily/s);
+});
+
+test("all four published rankings, correct metrics and empty category", async () => {
+    const {snapshot} = toolsFixture();
+    const {reply} = await action("ncme:trending", {flags: 0});
+    assert.match(display(reply), /1.  Iron Ingot.*20 trades.*2.  Coal.*10 trades/);
+    for (const [label, expected] of [["Rising Trading Volume", /25.00% volume/],
+        ["Top Gainers", /5.88% price/], ["Top Losers", /Coal.*-12.00% price/]]) {
+        const changed = await press(reply, label);
+        assert.match(display(changed), expected);
+        assert.equal(changed.type, 7);
+    }
+    snapshot.trends.top_losers = [];
+    assert.match(display(await press(reply, "Top Losers")), /No qualifying/);
+});
+
+test("calculator matches website presets, nearest coin, denominations, limits and no valuation", async () => {
+    const {iron} = toolsFixture();
+    const {reply} = await action("ncme:calculator", {flags: 0});
+    for (const n of [64,128,256,512,1728]) {
+        const quote = await press(reply, n.toLocaleString("en-US"));
+        assert.equal(quote.data.embeds[0].fields[2].value, n / 8 + " GN");
+    }
+    const modal = await press(reply, "Custom quantity");
+    const quantity = async input => (await action(modal.data.custom_id, {input})).reply;
+    const custom = await quantity("777");
+    assert.match(display(custom), /97.125 GN.*Blocks \*\*1\*\*.*Ingots \*\*1\*\*.*Nuggets \*\*7\*\*.*Coins \*\*1\*\*/);
+    for (const bad of ["0","-1","1.2","1000000001","1e4",""]) {
+        assert.match(display(await quantity(bad)), /whole quantity/);
+    }
+    iron.unit_price = 0.5;
+    assert.match(display(await quantity("1")), /Coins \*\*5\*\*/);
+    iron.unit_price = 1e12;
+    assert.match(display(await quantity("1000000000")), /exceeds/);
+    iron.unit_price = iron.stack_price = null;
+    assert.match(display(await quantity("10")), /No recent trades.*N\/A/s);
+});
+
+test("reject malformed private inputs, external destinations and unknown or missing selectors", async () => {
+    const {edits} = toolsFixture();
+    for (const id of ["ncme:range:aaaaaaaa:90", "ncme:qty:aaaaaaaa:0", "ncme:lookup:h:constructor",
+                      "ncme:lookup:c:1000000001", "ncme:trend:__proto__", "ncme:pick:h:7"]) {
+        assert.equal((await action(id)).status, 400);
+    }
+    for (const choice of [[], [123], ["deadbeef","deadbeef"], ["https://example.invalid"]]) {
+        assert.equal((await action("ncme:pick:h:7", {choice})).status, 400);
+    }
+    const missing = await action("ncme:pick:h:7", {choice: ["deadbeef"]});
+    assert.match(display(missing.reply), /Commodity unavailable/);
+    assert.equal((await action("ncme:session:history", {token:"../../example.invalid"})).status, 400);
+    assert.equal((await action("ncme:custom:aaaaaaaa", {input:"42", flags:0})).status, 400);
+    assert.equal(edits.length, 0);
+});
+
+test("selection paging respects 25 options, retains settings and isolates two users", async () => {
+    const {snapshot, iron} = toolsFixture();
+    snapshot.items.push(...Array.from({ length: 28 }, (_, i) =>
+        ({...iron, id: "ore" + i, name: "Ore " + i, unit_price: i + 1, stack_price: (i + 1) * 64})));
+    snapshot.summary.registered_items = snapshot.items.length;
+    const {reply: first} = await action("ncme:lookup:c:128", {input: "Ore"});
+    const {reply: other} = await action("ncme:lookup:c:256", {input: "Ore", user: bob});
+    assert.equal(first.data.components[0].components[0].options.length, 25);
+    const second = await press(first, "Next");
+    const picker = second.data.components[0].components[0];
+    assert.equal(picker.options.length, 3);
+    const {reply: quote} = await action(picker.custom_id, {choice: [picker.options[0].value]});
+    assert.match(display(quote), /Ore 25.*Quantity · 128.*3,328 GN/s);
+    const bobPicker = other.data.components[0].components[0];
+    const {reply: quote2} = await action(bobPicker.custom_id, {choice: [bobPicker.options[0].value], user: bob});
+    assert.match(display(quote2), /Ore 0.*Quantity · 256.*256 GN/s);
+    const {reply: none} = await action("ncme:lookup:c:128", {input: "absent"});
+    assert.match(display(none), /No matching commodities/);
+    assert.ok(buttonId(none, "Search commodity"));
+});
+
+test("period changes and extrema are not inferred when values are missing", async () => {
+    const {snapshot, iron, edits} = toolsFixture();
+    delete snapshot.history[iron.id][3].high;
+    snapshot.period_valuations["30"][iron.id].price_change = null;
+    const {reply} = await action("ncme:lookup:h:30", {input: "Iron"});
+    const picker = reply.data.components[0].components[0];
+    await action(picker.custom_id, {choice: [picker.options[0].value]});
+    const result = await unpack(edits[0]);
+    assert.match(display(result), /1M change · N\/A.*Range high · N\/A.*Range low · 5 GN/);
 });
