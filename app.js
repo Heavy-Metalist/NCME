@@ -16,6 +16,9 @@ const CONFIG = {
 
 const state = {
     marketData: null,
+    itemsById: new Map(),
+    searchIndex: [],
+    rows: new Map(),
     panels: [],
     lastUpdated: null,
     marketPeriod: "7",
@@ -74,50 +77,95 @@ function formatNumber(value, decimals = 2) {
 // LOAD MARKET DATABASE
 // =========================================
 
-async function loadMarketData() {
+let pendingRefresh;
+let lastResponse;
 
+function loadMarketData() {
+    // Timer ticks and manual refreshes share the entire request, including body reads.
+    pendingRefresh ??= refreshMarket().finally(() => { pendingRefresh = null; });
+    return pendingRefresh;
+}
+
+function validateSnapshot(data) {
+    const numeric = value => value === null || Number.isFinite(value);
+    const validItem = item => typeof item?.id === "string" && typeof item.name === "string"
+        && numeric(item.stack_price) && numeric(item.unit_price) && numeric(item.price_change_7d);
+    const validHistory = records => Array.isArray(records)
+        && records.every(record => typeof record?.date === "string" && Number.isFinite(record.price));
+    const validPeriod = period => period && data.items.every(({ id }) =>
+        numeric(period[id]?.stack_price) && numeric(period[id]?.price_change));
+    const lists = ["most_traded", "rising_demand", "top_gainers", "top_losers"];
+
+    if (!Number.isSafeInteger(data?.generated) || !Number.isFinite(new Date(data.generated).getTime())
+        || data.generated < state.marketData?.generated || !data.summary
+        || !Array.isArray(data.items) || !data.items.length || !data.items.every(validItem)
+        || !lists.every(key => Array.isArray(data.trends?.[key]) && data.trends[key].every(validItem))
+        || !["1", "7", "30"].every(key => validPeriod(data.period_valuations?.[key]))
+        || !data.items.every(item => validHistory(data.history?.[item.id]))) {
+        throw new Error("Invalid market snapshot");
+    }
+}
+
+async function refreshMarket() {
     const status = document.getElementById("market-status");
-
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
     try {
-
         const response = await fetch(CONFIG.apiUrl, {
-            cache: "no-cache"
+            cache: "no-cache",
+            signal: controller.signal
         });
+        if (!response.ok) throw new Error("Market request failed");
 
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+        // Compare the body, not just generated, so corrections are never missed.
+        const body = await response.text();
+        if (body !== lastResponse) {
+            const data = JSON.parse(body);
+            validateSnapshot(data);
+            applySnapshot(data);
+            lastResponse = body;
         }
-
-        const data = await response.json();
-
-        if (!data.summary || !Array.isArray(data.items)) {
-            throw new Error("Invalid market database");
-        }
-
-        state.marketData = data;
-        state.lastUpdated = new Date(data.generated);
-
         status.textContent = "Market data connected";
         status.style.color = "#4ade80";
-
-        updateOverview();
-        renderMarketTable();
-        refreshHistory();
-        renderMarketTrends();
-        populateCalculatorSelector();
-
-        console.log("NCME market data loaded");
-
-    } catch (error) {
-
+    } catch {
         status.textContent = state.marketData
             ? "Refresh failed — showing last snapshot"
             : "Market connection failed";
-
         status.style.color = "#f87171";
-
-        console.error("NCME ERROR:", error);
+    } finally {
+        clearTimeout(timeout);
     }
+}
+
+function applySnapshot(data) {
+    const previous = state.marketData;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const itemsChanged = !same(previous?.items, data.items);
+    state.marketData = data;
+    state.lastUpdated = new Date(data.generated);
+    updateOverview();
+
+    if (itemsChanged) {
+        state.itemsById = new Map(data.items.map(item => [item.id, item]));
+        state.searchIndex = data.items.map(item => ({
+            item, name: item.name.toLowerCase(), id: item.id.toLowerCase()
+        }));
+        populateCalculatorSelector();
+    }
+    const period = state.marketPeriod;
+    if (itemsChanged || !same(previous.period_valuations[period], data.period_valuations[period])) {
+        state.rows.clear();
+        renderMarketTable();
+    }
+    if (!same(previous?.trends, data.trends)) renderMarketTrends();
+    refreshHistory(itemsChanged);
+}
+
+function matchingItems(query) {
+    if (!query) return state.marketData?.items ?? [];
+    return state.searchIndex
+        .filter(entry => entry.name.includes(query) || entry.id.includes(query))
+        .map(entry => entry.item);
 }
 
 // =========================================
@@ -216,20 +264,9 @@ function renderMarketTable() {
     const periodData =
         state.marketData.period_valuations?.[state.marketPeriod] || {};
 
-    const items = state.marketData.items.filter(item =>
-
-        item.name.toLowerCase().includes(search) ||
-        item.id.toLowerCase().includes(search)
-
-    );
-
-    
-    tableBody.replaceChildren();
-
-    const sortedItems = sortMarketItems(items, periodData);
-
-    sortedItems.forEach(item => {
-
+    const items = sortMarketItems(matchingItems(search), periodData);
+    const rows = items.map(item => {
+        if (state.rows.has(item.id)) return state.rows.get(item.id);
         const valuation = periodData[item.id];
 
         const stackPrice = valuation
@@ -270,8 +307,10 @@ function renderMarketTable() {
 
         row.append(name, quantity, price, change);
 
-        tableBody.appendChild(row);
+        state.rows.set(item.id, row);
+        return row;
     });
+    tableBody.replaceChildren(...rows);
 
     if (items.length === 0) {
 
@@ -298,30 +337,28 @@ function initializeMarketSearch() {
 // HISTORICAL PRICE CHARTS
 // =========================================
 
-function refreshHistory() {
-    const ranked = [...state.marketData.items].sort(
-        (a, b) => b.transactions_7d - a.transactions_7d
-    );
+function refreshHistory(itemsChanged) {
+    const ranked = state.panels.some(panel => panel.itemId == null)
+        ? [...state.marketData.items].sort((a, b) => b.transactions_7d - a.transactions_7d)
+        : [];
 
     state.panels.forEach((panel, index) => {
         // Keep the selected ID even if a snapshot temporarily omits it.
         panel.itemId ??= ranked[index]?.id;
         renderPriceChart(panel);
-        if (panel.picker.open) showMatches(panel);
+        if (itemsChanged && panel.picker.open) showMatches(panel);
     });
 }
 
 function renderPriceChart(panel) {
     const { root, itemId, range } = panel;
-    const item = state.marketData.items.find(entry => entry.id === itemId);
+    const item = state.itemsById.get(itemId);
     const summary = root.querySelector("summary");
     const price = root.querySelector(".quote strong");
     const change = root.querySelector(".change");
     const message = root.querySelector(".chart-container p");
     const canvas = root.querySelector("canvas");
 
-    panel.chart?.destroy();
-    panel.chart = null;
     summary.replaceChildren();
     if (itemId) summary.append(createCommodityIcon(itemId));
     const name = document.createElement("span");
@@ -361,25 +398,65 @@ function renderPriceChart(panel) {
         );
     }
 
-    message.hidden = records.length > 0 && typeof Chart !== "undefined";
+    message.hidden = records.length > 0 && typeof Chart === "function";
     canvas.hidden = !message.hidden;
-    if (!message.hidden) {
-        message.textContent = records.length ? "Chart unavailable" : "No trades in this range";
-        return;
-    }
+    try {
+        if (!message.hidden) {
+            message.textContent = records.length ? "Chart unavailable" : "No trades in this range";
+            releaseChart(panel, canvas);
+            return;
+        }
 
-    panel.chart = new Chart(canvas, {
+        const signature = JSON.stringify(records);
+        if (panel.chart && panel.signature === signature) return;
+        const labels = records.map(record => record.date);
+        const prices = records.map(record => record.price);
+        const radius = records.length > 15 ? 0 : 3;
+        panel.records = records;
+        if (panel.chart) {
+            panel.chart.data.labels = labels;
+            const dataset = panel.chart.data.datasets[0];
+            dataset.data = prices;
+            dataset.pointRadius = radius;
+            panel.chart.update("none");
+        } else {
+            panel.chart = new Chart(canvas, chartOptions(panel, labels, prices, radius));
+        }
+        panel.signature = signature;
+    } catch {
+        releaseChart(panel, canvas);
+        canvas.hidden = true;
+        message.hidden = false;
+        message.textContent = "Chart unavailable";
+    }
+}
+
+function releaseChart(panel, canvas) {
+    try {
+        // Chart.js can register the canvas before its constructor throws.
+        const chart = panel.chart || window.Chart?.getChart?.(canvas);
+        chart?.destroy();
+    } catch {
+        console.warn("Chart cleanup failed");
+    }
+    panel.chart = null;
+    panel.records = null;
+    panel.signature = null;
+}
+
+function chartOptions(panel, labels, prices, radius) {
+    return {
         type: "line",
 
         data: {
 
-            labels: records.map(record => record.date),
+            labels,
 
             datasets: [{
 
                 label: "Median price (GN / 64)",
 
-                data: records.map(record => record.price),
+                data: prices,
 
                 borderColor: "#d9b76e",
 
@@ -387,7 +464,7 @@ function renderPriceChart(panel) {
 
                 borderWidth: 2,
 
-                pointRadius: records.length > 15 ? 0 : 3,
+                pointRadius: radius,
 
                 pointHoverRadius: 6,
 
@@ -435,7 +512,7 @@ function renderPriceChart(panel) {
                         afterBody: function(context) {
 
                             const record =
-                                records[context[0].dataIndex];
+                                panel.records[context[0].dataIndex];
 
                             return [
                                 `Low: ${formatNumber(record.low, 4)} GN`,
@@ -478,7 +555,7 @@ function renderPriceChart(panel) {
                 }
             }
         }
-    });
+    };
 }
 
 function selectCommodity(panel, id) {
@@ -491,15 +568,14 @@ function selectCommodity(panel, id) {
 function showMatches(panel) {
     const query = panel.search.value.trim().toLowerCase();
     const results = panel.root.querySelector(".results");
-    results.replaceChildren();
-    for (const item of state.marketData?.items ?? []) {
-        if (!item.name.toLowerCase().includes(query) && !item.id.toLowerCase().includes(query)) continue;
+    const buttons = matchingItems(query).map(item => {
         const button = document.createElement("button");
         button.textContent = item.name;
         button.title = item.id;
-        button.addEventListener("click", () => selectCommodity(panel, item.id));
-        results.append(button);
-    }
+        button.dataset.itemId = item.id;
+        return button;
+    });
+    results.replaceChildren(...buttons);
     if (!results.childElementCount) results.textContent = "No matching commodities";
     results.scrollTop = 0;
 }
@@ -523,6 +599,9 @@ function initializePriceHistory() {
         });
         picker.addEventListener("toggle", () => {
             if (picker.open) search.focus();
+        });
+        picker.querySelector(".results").addEventListener("click", event => {
+            if (event.target.matches("button")) selectCommodity(panel, event.target.dataset.itemId);
         });
         search.addEventListener("input", () => showMatches(panel));
         picker.addEventListener("keydown", event => {
@@ -724,9 +803,7 @@ function updateTradeCalculator() {
         ).value
     );
 
-    const item = state.marketData.items.find(
-        item => item.id === itemId
-    );
+    const item = state.itemsById.get(itemId);
 
     const stacksDisplay = document.getElementById(
         "calculator-stacks"
@@ -906,9 +983,7 @@ function openCommodityHistory(itemId) {
 
     if (!state.marketData) return;
 
-    const item = state.marketData.items.find(
-        item => item.id === itemId
-    );
+    const item = state.itemsById.get(itemId);
 
     if (!item) return;
 
@@ -1053,6 +1128,7 @@ function initializeMarketPeriods() {
         button.addEventListener("click", () => {
 
             state.marketPeriod = button.dataset.period;
+            state.rows.clear();
 
             buttons.forEach(btn => {
 
@@ -1085,6 +1161,9 @@ function initializeApp() {
     initializeMarketPeriods();
     initializeMarketSorting();
     initializePriceHistory();
+    document.getElementById("chart-library").addEventListener("load", () => {
+        if (state.marketData) refreshHistory(false);
+    }, { once: true });
     initializeTradeCalculator();
 
     loadMarketData();

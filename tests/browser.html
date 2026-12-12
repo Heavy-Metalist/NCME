@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NCME browser regression tests</title>
+  <base href="../">
+  <script src="assets/items.js"></script>
+  <script id="chart-library" type="application/json">{}</script>
+</head>
+<body>
+<pre id="result">Running…</pre>
+<script>
+"use strict";
+
+// Serve the repository root over HTTP and open /tests/browser.html.
+// Use the real markup and app with a local fixture and a counted Chart double.
+const result = document.getElementById("result");
+function check(condition, message) {
+    if (!condition) throw new Error(message);
+}
+
+async function run() {
+    const html = await (await fetch("index.html")).text();
+    const page = new DOMParser().parseFromString(html, "text/html");
+    document.body.append(...page.body.children);
+
+    const items = ["Iron", "Apple", "Clay", "Bread", "Coal"].map((name, i) => ({
+        name, id: name.toLowerCase(), stack_price: 64, unit_price: 1,
+        reference_quantity: 64, transactions_7d: 10 - i, price_change_7d: 0
+    }));
+    const byId = make => Object.fromEntries(items.map(item => [item.id, make()]));
+    const data = {
+        generated: Date.UTC(2026, 11, 12), items, summary: {registered_items: 5},
+        history: byId(() => [{date: "2026-12-12", price: 64, volume: 5}]),
+        trends: {most_traded: items, top_gainers: [], top_losers: [], rising_demand: []},
+        period_valuations: Object.fromEntries(["1", "7", "30"].map(key =>
+            [key, byId(() => ({stack_price: 64, price_change: 0}))]))
+    };
+    let requests = 0;
+    let respond = () => Response.json(data);
+    window.fetch = async () => { requests++; return respond(); };
+    const script = document.createElement("script");
+    script.src = "app.js";
+    await new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+    });
+    initializeApp();
+    await Promise.all([loadMarketData(), loadMarketData()]);
+    const find = selector => document.querySelector(selector);
+    const connected = () => find("#market-status").textContent === "Market data connected";
+    check(requests === 1 && connected(), "Single in-flight request without Chart.js");
+    check(!find(".chart-container p").hidden, "Missing library has an independent fallback");
+
+    let created = 0, destroyed = 0, updates = 0;
+    window.Chart = class {
+        constructor(canvas, config) {
+            created++;
+            this.data = config.data;
+            this.options = config.options;
+        }
+        update() { updates++; }
+        destroy() { destroyed++; }
+    };
+    find("#chart-library").dispatchEvent(new Event("load"));
+    check(created === 4, "Late chart library loads all panels");
+    const first = state.panels[0];
+    const chart = first.chart;
+    const row = find("#market-table-body tr");
+    const trend = find(".trend-row");
+    await loadMarketData();
+    check(row === find("#market-table-body tr") && trend === find(".trend-row"),
+        "Unchanged snapshot preserves DOM nodes");
+    check(first.chart === chart && updates === 0 && created === 4, "No chart work on identical data");
+
+    first.root.querySelector('[data-range="30"]').click();
+    selectCommodity(first, "coal");
+    find('[data-sort="stack_price"]').click();
+    find('.market-period-filters [data-period="30"]').click();
+    const search = find("#item-search");
+    search.value = "co";
+    search.dispatchEvent(new Event("input"));
+    data.history.coal[0].price = 40;
+    data.history.coal[0].volume = 99;
+    data.period_valuations["30"].coal.stack_price = 40;
+    await loadMarketData();
+    check(first.chart === chart && chart.data.datasets[0].data[0] === 40 && updates === 1,
+        "Same-timestamp correction updates only the affected chart in place");
+    check(chart.options.plugins.tooltip.callbacks.afterBody([{dataIndex: 0}]).includes("Volume: 99"),
+        "Tooltip reads the latest records");
+    check(first.range === "30" && first.itemId === "coal" && state.marketPeriod === "30"
+        && state.sortColumn === "stack_price" && !state.sortAscending && search.value === "co"
+        && find("#market-table-body").rows.length === 1 && find(".market-price").textContent.includes("40"),
+        "Refresh preserves filters, range, sorting and selection");
+
+    const good = state.marketData;
+    for (const failure of [
+        () => { throw new Error("offline"); },
+        () => new Response("", {status: 503}),
+        () => new Response("{"),
+        () => Response.json({...data, history: {}}),
+        () => Response.json({...data, generated: data.generated - 1})
+    ]) {
+        respond = failure;
+        await loadMarketData();
+        check(!connected() && state.marketData === good && first.chart === chart,
+            "Failed request preserves the last good data and chart");
+    }
+    respond = () => Response.json(data);
+    await loadMarketData();
+    check(connected() && updates === 1, "Identical response restores connection status");
+    chart.update = () => { throw new Error("Chart failed"); };
+    data.history.coal[0].price++;
+    await loadMarketData();
+    check(connected() && destroyed === 1 && !first.chart, "Chart failure stays isolated");
+    selectCommodity(first, "iron");
+    check(created - destroyed === 4, "Chart count remains bounded after recovery");
+    result.textContent = "PASS";
+}
+
+window.addEventListener("load", () => run().catch(error => {
+    result.textContent = "FAIL " + error.message;
+    console.error(error);
+}));
+</script>
+</body>
+</html>
