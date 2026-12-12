@@ -152,3 +152,5 @@ A moderator can remove the dashboard separately.
 Run `node --test worker.test.mjs` in this directory. Tests generate temporary
 Ed25519 keys and mock network calls. They do not publish anything, use
 production credentials or contact the market.
+
+See the [security runbook](../SECURITY.md) for dashboard verification, logging, replay limitations and rollback.

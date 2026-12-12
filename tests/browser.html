@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <title>NCME browser regression tests</title>
   <base href="../">
+  <script src="tests/snapshot.js"></script>
   <script src="assets/items.js"></script>
   <script id="chart-library" type="application/json">{}</script>
 </head>
@@ -47,9 +48,9 @@ async function run() {
         return timeout(fn, delay);
     };
     let requests = 0;
-    let respond = () => Response.json(data);
+    let respond = () => Response.json(snapshotFixture(data));
     window.fetch = async (url, options) => {
-        check(options.cache === "no-store", "Bypass browser cache");
+        check(options.redirect === "error" && options.mode === "same-origin" && options.cache === "no-store", "Bypass browser cache");
         requests++;
         return respond();
     };
@@ -186,22 +187,43 @@ async function run() {
     await pendingRefresh;
     check(requests === before + 2, "Overdue restored page refreshes immediately");
     const good = state.marketData;
+    function invalid(mutate) {
+        const response = snapshotFixture(data);
+        mutate(response);
+        return Response.json(response);
+    }
     for (const failure of [
         () => { throw new Error("offline"); },
         () => new Response("", {status: 503}),
         () => new Response("{"),
-        () => Response.json({...data, history: {}}),
-        () => Response.json({...data, listing_averages: {coal: {ask: -1}}}),
-        () => Response.json({...data, version: 1}),
-        () => Response.json({...data, items: items.slice(0, 1)}),
-        () => Response.json({...data, generated: data.generated - 1})
+        () => new Response("{}", {headers: {"content-length": 4194305}}),
+        () => new Response(new Uint8Array(4194305)),
+        () => new Response(new Uint8Array([0xff])),
+        () => invalid(d => d.history.coal.push(d.history.coal[0])),
+        () => invalid(d => d.history.coal[0].date = "2026-02-31"),
+        () => invalid(d => d.history.coal[0].high = 1),
+        () => invalid(d => d.summary.volume_7d++),
+        () => invalid(d => d.period_valuations["30"].coal.unit_price++),
+        () => invalid(d => d.generated = Date.now() + 3600000),
+        () => Response.json({...snapshotFixture(data), history: {}}),
+        () => Response.json({...snapshotFixture(data), listing_averages: {coal: {ask: -1}}}),
+        () => Response.json({...snapshotFixture(data), version: 1}),
+        () => Response.json({...snapshotFixture(data), items: items.slice(0, 1)}),
+        () => Response.json({...snapshotFixture(data), generated: data.generated - 1})
     ]) {
         respond = failure;
         await loadMarketData();
         check(!connected() && state.marketData === good && first.chart === chart,
             "Failed request preserves the last good data and chart");
     }
-    respond = () => Response.json(data);
+    let cancelled = false;
+    respond = () => new Response(new ReadableStream({
+        start(c) { c.enqueue(new Uint8Array(4194304)); c.enqueue(new Uint8Array(1)); },
+        cancel() { cancelled = true; }
+    }));
+    await loadMarketData();
+    check(cancelled && state.marketData === good, "Oversized stream cancelled before parsing");
+    respond = () => Response.json(snapshotFixture(data));
     await loadMarketData();
     check(connected() && updates === 1, "Identical response restores connection status");
     chart.update = () => { throw new Error("Chart failed"); };

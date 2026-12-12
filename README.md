@@ -65,17 +65,18 @@ valid data in memory. Discord reads Pages for each market view.
 
 ## Compatible release order
 
-1. After approval, manually publish Pages and its additive v2 snapshot
-   together. Keep the existing workflow guard. The current v2 Worker ignores
-   the optional listing averages and extra sales windows, so it continues
-   showing completed sales during this step.
+Review the [security and recovery runbook](SECURITY.md) before release.
+The v2 wire format and valuation calculations are unchanged.
+
+1. After review and merge, validate the existing public baseline and check
+   the 4 MiB limit. Manually publish the matching Pages bundle from main
+   with `force_deploy` for asset changes. Verify the CSP, chart integrity,
+   snapshot time, completed and listing-only quotes and a refresh.
 2. Update the [standalone Worker](discord-worker/README.md) with its existing
-   bindings. It also reads older snapshots without listings in sales-only
-   mode. Old private button IDs still work. No dashboard republication is needed.
-3. Check both directions, a listing-only quote, a completed-sale quote and
-   the snapshot time in both clients. Open pre-upgrade tabs need one reload
-   to pick up the new controls. To roll back, restore the previous v2 Worker
-   and matching Pages build. Either v2 client tolerates the other v2 export.
+   bindings after Pages passes. Verify private navigation, chart replacement
+   and both quote types. No dashboard republication is required.
+3. Reload old tabs once for the new scripts. Keep the previous Worker version
+   and matching Pages release identifiable for rollback.
 
 Run `python -m unittest discover -s tests -v` and
 `node --test discord-worker/worker.test.mjs`. Serve the repository locally
@@ -101,12 +102,10 @@ item. Unknown IDs use a muted cube. Keep new sprite shapes within the
 
 The workflow declares a 15-minute UTC cadence at minutes 07, 22, 37 and 52.
 **Automated collection is disabled.** GitHub may show skipped scheduled runs.
-Only manual dispatch can start the sync job. Once Settlers confirms permission
-for that cadence, remove the manual-only job guard and its comment in
-`.github/workflows/market-sync.yml` and update the matching assertion in
-`tests/test_market_publish.py` in the same reviewed change. Do not remove
-the deployment conditions. All runs share a concurrency group. GitHub may
-delay scheduled runs and replace an older pending run with a newer one.
+Only manual dispatch from main can start synchronization. Any change to
+automated collection requires separate approval and review. Retain the main
+branch restriction and deployment gates. All runs share a concurrency group.
+GitHub may delay scheduled runs or replace an older pending run.
 
 ### Publication
 

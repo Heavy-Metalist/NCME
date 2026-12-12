@@ -8,7 +8,8 @@ import json
 import os
 from tempfile import TemporaryDirectory
 
-from market_input import InvalidMarket, load_market_data, read_json, require
+from market_input import (MAX_INTEGER, MAX_MARKET_BYTES, InvalidMarket,
+                          load_market_data, read_json, require)
 from pathlib import Path
 from datetime import datetime, timezone
 from math import ceil
@@ -26,6 +27,15 @@ VALUATION_DAYS = 30
 VALUATION_PERIODS = (1, 7, 30, 90)
 DEFAULT_STACK_SIZE = 64
 CURRENCY = "GN"
+METHODOLOGY = {
+    "valuation": "30 UTC calendar days, completed-trade VWAP",
+    "transaction_side": "both",
+    "history": "Daily VWAP",
+    "checker": "Sales first, otherwise mean best open ask (buy) or bid (sell), GN per item",
+    "timezone": "UTC",
+    "trend_comparison": "7 days vs previous 7 days",
+    "minimum_trend_transactions": 5
+}
 
 # =========================================
 # 2. SETTLERS CURRENCY SYSTEM
@@ -52,6 +62,9 @@ def currency_breakdown(nuggets):
     if nuggets < 0:
         raise ValueError("Currency cannot be negative")
     total_coins = max(1, ceil(float(nuggets) * 9)) if nuggets else 0
+
+    if total_coins > MAX_INTEGER:
+        raise ValueError("Unsafe payment amount")
 
     blocks, remainder = divmod(
         total_coins, COINS_PER_BLOCK
@@ -178,7 +191,10 @@ class Trades:
         self.low = self.high = None
 
     def add(self, quantity, paid):
+        require(self.volume + quantity <= MAX_INTEGER, "Unsafe aggregate volume")
         price = paid / quantity
+        require(price * DEFAULT_STACK_SIZE * COINS_PER_NUGGET <= MAX_INTEGER,
+                "Unsafe stack valuation")
         # Mirror market.js stats() operations, including IEEE-754 coin boundaries.
         self.weighted_sum += price * quantity
         self.turnover += paid
@@ -328,6 +344,24 @@ def build_market_trends(periods, valuations):
 
 
 
+def validate_aggregate_bounds(value, key=""):
+    """Reject unrepresentable totals before replacing the previous snapshot."""
+    if isinstance(value, dict):
+        for field, child in value.items():
+            validate_aggregate_bounds(child, field)
+    elif isinstance(value, list):
+        for child in value:
+            validate_aggregate_bounds(child)
+    elif type(value) in (float, int):
+        # Direct comparisons also reject non-finite floats. No price rounding.
+        require(-MAX_INTEGER <= value <= MAX_INTEGER, "Unsafe aggregate number")
+        if key in ("turnover", "turnover_7d", "price", "low", "high", "stack_price"):
+            require(0 <= value * COINS_PER_NUGGET <= MAX_INTEGER, "Unsafe coin total")
+        if key in ("ask", "bid", "unit_price"):
+            require(0 < value * DEFAULT_STACK_SIZE * COINS_PER_NUGGET <= MAX_INTEGER,
+                    "Unsafe unit price")
+
+
 def export_market_data(data, valuations, history, trends, period_valuations):
 
     print("\n--- NCME DATA EXPORT ---")
@@ -350,15 +384,7 @@ def export_market_data(data, valuations, history, trends, period_valuations):
 
         "valuation_days": VALUATION_DAYS,
 
-        "methodology": {
-            "valuation": "30 UTC calendar days, completed-trade VWAP",
-            "transaction_side": "both",
-            "history": "Daily VWAP",
-            "checker": "Sales first, otherwise mean best open ask (buy) or bid (sell), GN per item",
-            "timezone": "UTC",
-            "trend_comparison": "7 days vs previous 7 days",
-            "minimum_trend_transactions": 5
-        },
+        "methodology": METHODOLOGY,
 
         "summary": {
             "registered_items": len(valuations),
@@ -399,6 +425,9 @@ def export_market_data(data, valuations, history, trends, period_valuations):
         "trends": trends
     }
 
+    validate_aggregate_bounds(market)
+    require(not OUTPUT_FILE.parent.is_symlink() and not OUTPUT_FILE.is_symlink(),
+            "Invalid output path")
     OUTPUT_FILE.parent.mkdir(
         parents=True,
         exist_ok=True
@@ -409,7 +438,7 @@ def export_market_data(data, valuations, history, trends, period_valuations):
         candidate = Path(tmp) / "market.json"
         with candidate.open("w", encoding="utf-8") as file:
             json.dump(market, file, ensure_ascii=False, indent=2, allow_nan=False)
-        exported = read_json(candidate)
+        exported = read_json(candidate, MAX_MARKET_BYTES)
         ids = set(data["items"])
         require(len(exported["items"]) == len(ids)
                 and {item["id"] for item in exported["items"]} == ids

@@ -11,6 +11,8 @@ from pathlib import Path
 
 MAX_AGE_MS = 6 * 60 * 60 * 1000
 CLOCK_SKEW_MS = 5 * 60 * 1000
+MAX_INPUT_BYTES = 32 * 1024 * 1024
+MAX_MARKET_BYTES = 4 * 1024 * 1024
 MAX_INTEGER = 2**53 - 1
 PUBLIC_ITEMS = json.loads(Path(__file__).with_name("public_items.json").read_text())
 
@@ -42,11 +44,17 @@ def finite_number(token):
     return number
 
 
-def read_json(path):
+def read_json(path, limit=MAX_INPUT_BYTES):
     try:
-        with path.open(encoding="utf-8") as source:
-            return json.load(source, object_pairs_hook=unique_object,
-                             parse_constant=finite_number, parse_float=finite_number)
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit,
+                "Invalid market file or size")
+        with path.open("rb") as source:
+            raw = source.read(limit + 1)
+        require(len(raw) <= limit, "Oversized market file")
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                          parse_constant=finite_number, parse_float=finite_number)
+    except InvalidMarket:
+        raise
     except (ValueError, RecursionError, OSError):
         raise InvalidMarket("Unreadable or invalid JSON response") from None
 
@@ -132,6 +140,7 @@ def validate_market(data, now_ms, previous=None):
         best = (min if asking else max)(paid / quantity for quantity, paid in offers)
         key = (ids[shop["item"]], "ask" if asking else "bid")
         total, count = totals.get(key, (0.0, 0))
+        require(best * 64 * 9 <= MAX_INTEGER, "Unsafe listing amount")
         totals[key] = (total + best, count + 1)
 
     listings = {}
@@ -182,7 +191,7 @@ def check_previous(previous, generated, items, trades, sales):
 
 
 def load_market_data(path, previous_path=None):
-    previous = read_json(previous_path) if previous_path else None
+    previous = read_json(previous_path, MAX_MARKET_BYTES) if previous_path else None
     if previous_path and previous is None:
         raise InvalidMarket("Missing deployment baseline")
     return validate_market(read_json(path), time.time_ns() // 1_000_000, previous)

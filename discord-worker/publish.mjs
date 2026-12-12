@@ -31,7 +31,18 @@ export async function publish(env, messageId) {
     if (messageId) {
         const path = messages + "/" + messageId;
         const existing = await discord(path);
-        if (existing.author?.id !== app || existing.channel_id !== channel) throw new Error("Unexpected author");
+        const expected = dashboard();
+        const controls = existing.components?.[0]?.components;
+        if (existing.id !== messageId || existing.author?.id !== app || !existing.author.bot
+            || existing.channel_id !== channel || existing.type !== 0 || existing.webhook_id
+            || existing.content !== expected.content || existing.components?.length !== 1
+            || existing.components[0].type !== 1 || !Array.isArray(controls)
+            || controls.length !== expected.components[0].components.length
+            || !expected.components[0].components.every((button, i) =>
+                controls[i]?.type === button.type && controls[i].custom_id === button.custom_id
+                && controls[i].label === button.label && controls[i].style === button.style)) {
+            throw new Error("Unexpected dashboard");
+        }
         await discord(path, "PATCH");
     } else {
         await discord(messages, "POST");

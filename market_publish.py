@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from market_engine import OUTPUT_FILE
-from market_input import read_json
+from market_input import MAX_MARKET_BYTES, read_json
 
 
 def needs_publish(previous, candidate):
@@ -16,7 +16,7 @@ def needs_publish(previous, candidate):
 
 
 if __name__ == "__main__":
-    previous = read_json(Path(os.environ["NCME_PREVIOUS"]))
-    candidate = read_json(OUTPUT_FILE)
+    previous = read_json(Path(os.environ["NCME_PREVIOUS"]), MAX_MARKET_BYTES)
+    candidate = read_json(OUTPUT_FILE, MAX_MARKET_BYTES)
     publish = needs_publish(previous, candidate) or os.environ.get("FORCE_DEPLOY") == "true"
     print("publish=true" if publish else "publish=false")
