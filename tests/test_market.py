@@ -1,0 +1,166 @@
+import io
+import json
+import os
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import market_engine as engine
+from market_input import InvalidMarket, MAX_AGE_MS, read_json, validate_market
+
+
+IRON = "minecraft:iron_ingot"
+SECRET = "PrivateIdentity"
+NOW = 1797076800000
+
+
+def feed(now=NOW):
+    end = now // 1000
+    day = datetime.fromtimestamp(end, timezone.utc).date().isoformat()
+    items = {IRON: SECRET, "minecraft:paper#" + SECRET: SECRET}
+    items.update({f"mod:item{i}": "Unknown" for i in range(10)})
+    return {
+        "version": 1, "generated": now, "every": 60, "since": "2020-01-01",
+        "items": items, "shops": [{"name": SECRET, "item": IRON, "side": "sell", "region": 1}],
+        "trades": [
+            [end, IRON, 1, "s", 64, 8, SECRET],
+            [end, IRON, 1, "s", 128, 20, SECRET],
+            [end, IRON, 1, "s", 32, 3, SECRET],
+            [end - 8 * 86400, IRON, 1, "s", 64, 4, SECRET],
+        ] + [[end, IRON, 1, "b", 64, 990, SECRET] for _ in range(20)],
+        "days": [[day, IRON, 1, "s", 3, 224, 1, 2, 3] for _ in range(10)],
+    }
+
+
+class MarketTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name) / "source.json"
+        self.output = Path(tmp.name) / "market.json"
+        self.logs = io.StringIO()
+        for context in (
+            patch.object(engine, "OUTPUT_FILE", self.output),
+            patch.dict(os.environ, {"NCME_SOURCE": str(self.source), "NCME_PREVIOUS": ""}),
+            redirect_stdout(self.logs),
+        ):
+            context.__enter__()
+            self.addCleanup(context.__exit__, None, None, None)
+
+    def test_strict_json(self):
+        for raw in [b'', b'{"a":', b'{"a":1,"a":2}', b'NaN', b'-Infinity',
+                    b'1e400', b'\xff', b'{"PrivateIdentity":}']:
+            self.source.write_bytes(raw)
+            with self.assertRaises(InvalidMarket) as error:
+                read_json(self.source)
+            self.assertNotIn(SECRET, str(error.exception))
+
+    def test_schema_and_freshness(self):
+        for key, value in [
+            ("version", True), ("version", 2), ("generated", NOW // 1000),
+            ("generated", NOW + 301000), ("generated", NOW - MAX_AGE_MS - 1),
+            ("since", "2026-02-29"), ("every", False), ("items", []),
+            ("shops", {}), ("days", []), ("trades", feed()["trades"][:1]),
+        ]:
+            with self.subTest(field=key), self.assertRaises(InvalidMarket):
+                validate_market({**feed(), key: value}, NOW)
+        for key in feed():
+            data = feed()
+            del data[key]
+            with self.subTest(missing=key), self.assertRaises(InvalidMarket):
+                validate_market(data, NOW)
+
+    def test_reject_bad_rows(self):
+        for collection, index, value in [
+            ("trades", 0, NOW), ("trades", 0, 0), ("trades", 0, NOW // 1000 + 1),
+            ("trades", 1, "unknown"), ("trades", 2, True), ("trades", 3, SECRET),
+            ("trades", 4, False), ("trades", 4, 1.5), ("trades", 4, 0),
+            ("trades", 5, "1"), ("trades", 5, float("nan")), ("trades", 5, -1),
+            ("trades", 5, float("inf")), ("trades", 6, {}),
+            ("days", 0, "2026-02-31"), ("days", 0, "2099-01-01"),
+            ("days", 4, 0), ("days", 5, -1), ("days", 6, 3), ("days", 7, None),
+        ]:
+            data = feed()
+            data[collection][0][index] = value
+            with self.subTest(collection=collection, field=index), self.assertRaises(InvalidMarket):
+                validate_market(data, NOW)
+        for collection in ("trades", "days"):
+            data = feed()
+            data[collection][0].pop()
+            with self.assertRaises(InvalidMarket):
+                validate_market(data, NOW)
+
+    def test_no_recent_sales(self):
+        data = feed()
+        for row in data["trades"]:
+            row[3] = "b"
+        with self.assertRaises(InvalidMarket):
+            validate_market(data, NOW)
+
+    def test_deployment_baseline(self):
+        counts = {"registered_items": 12, "total_transactions": 24, "transactions_7d": 3}
+        previous = {"generated": NOW, "summary": counts}
+        validate_market(feed(), NOW, previous)
+        for bad in [{}, dict(previous, generated=NOW + 1)] + [
+            dict(previous, summary={**counts, field: 1000}) for field in counts
+        ]:
+            with self.assertRaises(InvalidMarket):
+                validate_market(feed(), NOW, bad)
+
+    def test_baseline_failure_prevents_replacement(self):
+        self.output.write_text("last good")
+        self.source.write_text(json.dumps(feed(time.time_ns() // 1_000_000)))
+        baseline = self.source.with_suffix(".baseline")
+        with patch.dict(os.environ, {"NCME_PREVIOUS": str(baseline)}):
+            for invalid in [None, "null", "{}", "truncated"]:
+                if invalid is not None:
+                    baseline.write_text(invalid)
+                with self.assertRaises(InvalidMarket):
+                    engine.main()
+                self.assertEqual(self.output.read_text(), "last good")
+
+    def test_failed_run_keeps_last_export(self):
+        self.output.write_text("last good")
+        self.source.write_text(SECRET)
+        with self.assertRaises(InvalidMarket):
+            engine.main()
+        self.source.write_text(json.dumps(feed(time.time_ns() // 1_000_000)))
+        with patch.object(engine, "build_price_history", return_value={}):
+            with self.assertRaises(InvalidMarket):
+                engine.main()
+        self.assertEqual(self.output.read_text(), "last good")
+        self.assertNotIn(SECRET, self.logs.getvalue())
+
+    def test_private_fields_and_valuation_regression(self):
+        self.source.write_text(json.dumps(feed(time.time_ns() // 1_000_000)))
+        engine.main()
+        text = self.output.read_text()
+        self.assertNotIn(SECRET, text + self.logs.getvalue())
+        result = json.loads(text)
+        self.assertEqual(set(result), {"version", "source", "generated", "currency",
+                         "reference_quantity", "valuation_days", "methodology",
+                         "summary", "items", "history", "period_valuations", "trends"})
+        self.assertEqual(len(result["items"]), 12)
+        iron = next(item for item in result["items"] if item["id"] == IRON)
+        self.assertEqual(iron["name"], "Iron Ingot")
+        self.assertEqual(iron["stack_price"], 8)
+        self.assertEqual(iron["unit_price"], 0.125)
+        self.assertEqual(iron["turnover_7d"], 31)
+        self.assertEqual(iron["transactions_7d"], 3)
+        self.assertEqual(iron["volume_7d"], 224)
+        self.assertEqual(iron["price_change_7d"], 100)
+        self.assertEqual(result["trends"]["most_traded"][0], iron)
+        point = result["history"][IRON][-1]
+        self.assertEqual(point, dict(date=point["date"], price=8, low=6, high=10,
+                                     volume=224, transactions=3))
+        periods = result["period_valuations"]
+        self.assertEqual([periods[d][IRON]["stack_price"] for d in ("1", "7", "30")],
+                         [8, 8, 7])
+        self.assertIsNone(periods["30"][IRON]["price_change"])
+
+    def test_currency_calculations(self):
+        engine.test_calculations()
