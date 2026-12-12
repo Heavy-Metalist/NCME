@@ -423,7 +423,7 @@ test("numeric and alphabetical sorts in both directions, N/A last for either pri
         assert.equal(display(reply).match(/Item (\d+)/)[1], expected);
         if (label.startsWith("Price")) {
             const last = await press(await press(reply, "Next"), "Next");
-            assert.match(display(last), /Item 00 · \*\*N\/A\*\*  ·  N\/A$/);
+            assert.match(display(last), /Item 00 · \*\*N\/A\*\*  ·  N\/A  ·  No eligible price$/);
         }
     }
 });
@@ -749,7 +749,7 @@ test("v2 periods preserve quantity, use fresh prices and round the final total o
     set("7", 1/9 + Number.EPSILON);
     assert.match(display(await press(exact, "64")), /rounded up to a coin · 2 Gold Coins If paying/);
     for (const id of ["ncme:amount:aaaaaaaa:0p30", "ncme:amount:aaaaaaaa:64p3",
-        "ncme:custom:aaaaaaaa:90", "ncme:qty:aaaaaaaa:64p90"]) {
+        "ncme:custom:aaaaaaaa:91", "ncme:qty:aaaaaaaa:64p90ss"]) {
         assert.equal((await action(id)).status, 400);
     }
 });
@@ -764,4 +764,54 @@ test("rollout labels legacy data and rejects unknown snapshot contracts", async 
     assert.match((await view()).data.embeds[0].footer.text, /Legacy median/);
     snapshot.version = 3;
     assert.match(display(await view()), /temporarily unavailable/);
+});
+
+test("checker uses only the requested side, retains search, and keeps changes sales-only", async () => {
+    const {snapshot, iron} = toolsFixture();
+    snapshot.listing_averages = {[iron.id]: {ask: 0.125, bid: 0.0625}};
+    snapshot.period_valuations.all = snapshot.period_valuations["90"] = snapshot.period_valuations["7"];
+    snapshot.period_valuations["30"][iron.id] = {unit_price: null, stack_price: null, price_change: 98};
+    const initial = (await action("ncme:items", {flags: 0})).reply;
+    limits(initial);
+    assert.match(display(initial), /Iron Ingot · \*\*8 GN\*\*  ·  N\/A  ·  Asking price/);
+    const sell = await press(initial, "Sell");
+    limits(sell);
+    const filtered = await (await submit(await press(sell, "Search"), "iron")).json();
+    assert.match(display(filtered), /30D  ·  Sell.*4 GN.*Purchase offer/s);
+    assert.match(display(await press(filtered, "ALL")), /Completed sales/);
+    delete snapshot.listing_averages[iron.id].bid;
+    assert.match(display(await press(sell, "Price ↑")), /N\/A.*Buy only/);
+    assert.equal((await action("ncme:list:sideboth:30:sell:az:1:")).status, 400);
+});
+
+test("checker calculator keeps direction through presets, modal, search and period switches", async () => {
+    const {snapshot, iron, edits} = toolsFixture();
+    snapshot.listing_averages = {[iron.id]: {ask: 0.125, bid: 1/18}};
+    snapshot.period_valuations.all = snapshot.period_valuations["90"] = snapshot.period_valuations["7"];
+    snapshot.period_valuations["30"][iron.id] = {unit_price: null, stack_price: null};
+    const initial = (await action("ncme:calculator", {flags: 0})).reply;
+    assert.match(display(initial), /Buy.*Asking price.*8 Gold Nuggets/s);
+    const sell = await press(await press(initial, "Sell"), "512");
+    const modal = await press(sell, "Custom quantity");
+    const quote = (await action(modal.data.custom_id, {input: "65"})).reply;
+    assert.match(display(quote), /Sell.*Purchase offer.*Quantity · 65.*3 Gold Nuggets \+ 6 Gold Coins/s);
+    const search = await press(quote, "Search commodity");
+    const matches = (await action(search.data.custom_id, {input: "iron"})).reply;
+    const picker = matches.data.components[0].components[0];
+    const chosen = (await action(picker.custom_id, {choice: [picker.options[0].value]})).reply;
+    assert.match(display(chosen), /Sell.*Purchase offer.*Quantity · 65/s);
+    assert.match(display(await press(chosen, "90D")), /Sell.*Completed sales.*90D/s);
+    snapshot.history[iron.id] = [];
+    assert.match(display(await press(chosen, "Price History")), /No trades.*Current 30D.*N\/A/s);
+    assert.equal(edits.length, 0);
+});
+
+test("malformed listing aggregates fail privately and never display upstream text", async () => {
+    const {snapshot, iron} = toolsFixture();
+    for (const entry of [{ask: "PrivateShop"}, {bid: -5}, {offers: [[1, 2]]}, {}]) {
+        snapshot.listing_averages = {[iron.id]: entry};
+        const {reply} = await action("ncme:items", {flags: 0});
+        assert.match(display(reply), /temporarily unavailable/);
+        limits(reply);
+    }
 });

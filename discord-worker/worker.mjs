@@ -48,13 +48,15 @@ function sessionReply(view, selected, update, rows = []) {
 
 const PAGE_SIZE = 10;
 const periods = { "1": "1D", "7": "7D", "30": "30D" };
+const checkerPeriods = { ...periods, "90": "90D", all: "ALL" };
+const sides = { buy: "Buy", sell: "Sell" };
 const sorts = { az: "A–Z", za: "Z–A", low: "Price ↑", high: "Price ↓" };
-const defaults = { period: "30", sort: "az", page: 1, query: "" };
+const defaults = { side: "buy", period: "30", sort: "az", page: 1, query: "" };
 const unavailable = "Market data is temporarily unavailable. Please try again later.";
 
 // Each button carries the current view, bounded well below Discord's 100-character limit.
-function browserRows({ period, sort, page, query }, pages) {
-    const id = action => `ncme:list:${action}:${period}:${sort}:${page}:${query}`;
+function browserRows({ period, sort, page, query, side }, pages, options = checkerPeriods) {
+    const id = action => `ncme:list:${action}:${period}:${side}:${sort}:${page}:${query}`;
     const choices = (options, prefix, selected) => row(Object.entries(options).map(
         ([key, label]) => control(id(prefix + key), label, key === selected)
     ));
@@ -64,14 +66,15 @@ function browserRows({ period, sort, page, query }, pages) {
         control(id("search"), "Search")
     ];
     if (query) paging.push(control(id("clear"), "Clear Search"));
-    return [choices(periods, "period", period), choices(sorts, "sort", sort), row(paging)];
+    return [choices(options, "period", period), choices(sorts, "sort", sort), row(paging),
+        choices(sides, "side", side)];
 }
 
 function searchModal(view) {
     return Response.json({
         type: 9,
         data: {
-            custom_id: `ncme:find:${view.period}:${view.sort}`,
+            custom_id: `ncme:find:${view.period}:${view.side}:${view.sort}`,
             title: "Search commodities",
             components: [{
                 type: 18, label: "Commodity name (blank clears search)",
@@ -85,26 +88,26 @@ function searchModal(view) {
 }
 
 function submitSearch(data) {
-    const match = /^ncme:find:(1|7|30):(az|za|low|high)$/.exec(data.custom_id);
+    const match = /^ncme:find:(1|7|30|90|all):(?:(buy|sell):)?(az|za|low|high)$/.exec(data.custom_id);
     const fields = data.components;
     if (!match || !Array.isArray(fields) || fields.length !== 1 || fields[0]?.type !== 18) return reject(400);
     const input = fields[0].component;
     if (input?.type !== 4 || input.custom_id !== "query" || typeof input.value !== "string"
         || input.value.length > 48) return reject(400);
-    const [, period, sort] = match;
+    const [, period, side = "buy", sort] = match;
     const query = input.value.trim().toLowerCase();
     if (!/^[a-z0-9 '(),_-]*$/.test(query)) {
         return sessionReply("Search by commodity name without links or special formatting.",
-            ITEMS, true, browserRows({ ...defaults, period, sort }, 1));
+            ITEMS, true, browserRows({ ...defaults, period, side, sort }, 1));
     }
-    return browse({ period, sort, page: 1, query }, true);
+    return browse({ period, side, sort, page: 1, query }, true);
 }
 
 function changeView(id) {
-    const match = /^ncme:list:([a-z0-9]+):(1|7|30):(az|za|low|high):([1-9]\d{0,5}):([a-z0-9 '(),_-]{0,48})$/.exec(id);
+    const match = /^ncme:list:([a-z0-9]+):(1|7|30|90|all):(?:(buy|sell):)?(az|za|low|high):([1-9]\d{0,5}):([a-z0-9 '(),_-]{0,48})$/.exec(id);
     if (!match || id.length > 100) return reject(400);
-    const [, action, period, sort, page, query] = match;
-    const view = { period, sort, page: Number(page), query };
+    const [, action, period, side = "buy", sort, page, query] = match;
+    const view = { period, side, sort, page: Number(page), query };
     if (action === "search") return searchModal(view);
     if (action === "prev" || action === "next") {
         view.page += action === "prev" ? -1 : 1;
@@ -112,11 +115,38 @@ function changeView(id) {
     } else {
         view.page = 1;
         if (action === "clear") view.query = "";
-        else if (action.startsWith("period") && Object.hasOwn(periods, action.slice(6))) view.period = action.slice(6);
+        else if (action === "sidebuy" || action === "sidesell") view.side = action.slice(4);
+        else if (action.startsWith("period") && Object.hasOwn(checkerPeriods, action.slice(6))) view.period = action.slice(6);
         else if (action.startsWith("sort") && Object.hasOwn(sorts, action.slice(4))) view.sort = action.slice(4);
         else return reject(400);
     }
     return browse(view, true);
+}
+
+function validListingAverages(listings) {
+    return listings && typeof listings === "object" && !Array.isArray(listings)
+        && Object.values(listings).every(entry => entry && typeof entry === "object"
+            && !Array.isArray(entry) && Object.keys(entry).length > 0
+            && Object.entries(entry).every(([key, value]) => (key === "ask" || key === "bid")
+                && Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER));
+}
+
+// The selected side is the customer's. Never fall through to the opposite side.
+function checkerQuote(market, id, period, side) {
+    const sale = market.period_valuations?.[period]?.[id];
+    if (Number.isFinite(sale?.stack_price) && sale.stack_price > 0) {
+        return { ...sale, source: "Completed sales" };
+    }
+    const buy = side === "buy";
+    const unit = market.listing_averages?.[id]?.[buy ? "ask" : "bid"];
+    if (sale?.stack_price === null && Number.isFinite(unit) && unit > 0) {
+        return { unit_price: unit, stack_price: unit * 64, price_change: null,
+            source: buy ? "Asking price" : "Purchase offer" };
+    }
+    const opposite = market.listing_averages?.[id]?.[buy ? "bid" : "ask"];
+    const source = Number.isFinite(opposite) && opposite > 0
+        ? (buy ? "Sell only" : "Buy only") : "No eligible price";
+    return { unit_price: null, stack_price: null, price_change: null, source };
 }
 
 function commodityList(market, view) {
@@ -124,10 +154,10 @@ function commodityList(market, view) {
     if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error();
     const entries = market.items.map(item => {
         const name = safeName(item);
-        const value = typeof item?.id === "string" ? values[item.id] : null;
+        const value = checkerQuote(market, item?.id, view.period, view.side);
         const price = positive(value?.stack_price) ? value.stack_price : null;
         const change = price !== null && Number.isFinite(value?.price_change) ? value.price_change : null;
-        return { name, price, change };
+        return { name, price, change, source: value.source };
     }).filter(item => item.name.toLowerCase().includes(view.query));
 
     entries.sort((a, b) => {
@@ -141,12 +171,12 @@ function commodityList(market, view) {
     const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     const page = Math.max(1, Math.min(view.page, pages));
     const start = (page - 1) * PAGE_SIZE;
-    const fields = entries.slice(start, start + PAGE_SIZE).map(({ name, price, change }) =>
-        field(name, `**${denominations(price)}**  ·  ${percent(change)}`, false));
-    const embed = card("All Commodities  /  " + periods[view.period],
+    const fields = entries.slice(start, start + PAGE_SIZE).map(({ name, price, change, source }) =>
+        field(name, `**${denominations(price)}**  ·  ${percent(change)}  ·  ${source}`, false));
+    const embed = card("All Commodities  /  " + checkerPeriods[view.period] + "  ·  " + sides[view.side],
         `Page ${page}/${pages}  ·  ${entries.length} results  ·  ${sorts[view.sort]}\n` +
         (fields.length ? "Valuation per 64 items  ·  Price change" : "No matching commodities."), fields, market);
-    return { embed, rows: browserRows({ ...view, page }, pages) };
+    return { embed, rows: browserRows({ ...view, page }, pages, market.listing_averages ? checkerPeriods : periods) };
 }
 
 async function browse(view, update) {
@@ -195,7 +225,9 @@ function card(title, description, fields = [], market) {
         author: { name: "NCME  /  New Constance Market Exchange" } };
     if (Number.isSafeInteger(market?.generated) && market.generated > 0 && market.generated < 1e13) {
         embed.timestamp = new Date(market.generated).toISOString();
-        embed.footer = { text: market.version === 2 ? "VWAP · Source snapshot" : "Legacy median · Source snapshot" };
+        embed.footer = { text: market.version === 2
+            ? (market.listing_averages ? "Source snapshot" : "VWAP · Source snapshot")
+            : "Legacy median · Source snapshot" };
         embed.description += "\nUpdated <t:" + Math.floor(market.generated / 1000) + ":R>";
     }
     return embed;
@@ -216,7 +248,7 @@ async function trending(category, update) {
             return field(`${index + 1}.  ${safeName(item)}`, `**${metric}**  ·  ${denominations(item.stack_price)} / 64`, false);
         });
         return sessionReply(card("Trending  /  " + categories[category],
-            fields.length ? "7D  ·  Changes compare the previous seven days." : "No qualifying commodities this week.",
+            fields.length ? "7D  ·  Completed sales compared with the previous seven days." : "No qualifying commodities this week.",
             fields, market), TREND, update, rows);
     } catch {
         return sessionReply(unavailable, TREND, update, rows);
@@ -277,26 +309,31 @@ function detail(value) {
 
 function calculate(item, setting, market, update) {
     // Pre-v2 private controls carried only the quantity and showed a seven-day quote.
-    const [amount, period = "7"] = setting.split("p");
+    const [amount, selection = "7"] = setting.split("p");
+    const side = selection.endsWith("s") ? "sell" : "buy";
+    const period = selection.replace(/s$/, "");
+    const suffix = side === "sell" ? "s" : "";
     const quantity = Number(amount);
     const key = itemKey(item);
     const rows = [
-        row(Object.entries(periods).map(([days, label]) =>
-            control(`ncme:amount:${key}:${quantity}p${days}`, label, days === period))),
+        row(Object.entries(market.listing_averages ? checkerPeriods : periods).map(([days, label]) =>
+            control(`ncme:amount:${key}:${quantity}p${days}${suffix}`, label, days === period))),
         row([64, 128, 256, 512, 1728].map(n =>
-            control(`ncme:qty:${key}:${n}p${period}`, prices.format(n), n === quantity))),
-        row([searchButton("c", setting), control(`ncme:custom:${key}:${period}`, "Custom quantity")])
+            control(`ncme:qty:${key}:${n}p${selection}`, prices.format(n), n === quantity))),
+        row([searchButton("c", setting), control(`ncme:custom:${key}:${selection}`, "Custom quantity"),
+            control(`ncme:buy:${key}:${quantity}p${period}`, "Buy", side === "buy"),
+            control(`ncme:sell:${key}:${quantity}p${period}`, "Sell", side === "sell")])
     ];
-    const quote = market.period_valuations?.[period]?.[item.id];
+    const quote = checkerQuote(market, item.id, period, side);
     const total = quote?.unit_price * quantity;
     const valid = positive(quote?.unit_price);
     const safe = Number.isSafeInteger(paymentCoins(total));
     const fields = [
-        field(periods[period] + " per 64", detail(quote?.stack_price)),
+        field(checkerPeriods[period] + " per 64", detail(quote?.stack_price)),
         field("Quantity", prices.format(quantity)),
         field("Estimated total", valid && safe ? gn(total) : "N/A")
     ];
-    let note = safeName(item);
+    let note = safeName(item) + "  ·  " + sides[side] + "  ·  " + quote.source;
     if (!valid) note += "  ·  No recent trades";
     else if (!safe) note += "  ·  Trade exceeds calculation limits";
     else {
@@ -338,7 +375,7 @@ function historyView(item, range, market) {
             field("Range low", lows.length === points.length ? detail(Math.min(...lows)) : "N/A"));
     }
     const note = points.length
-        ? `${points.length} daily observation${points.length === 1 ? "" : "s"}  ·  GN per 64  ·  UTC`
+        ? `${points.length} daily observation${points.length === 1 ? "" : "s"}  ·  Completed sales  ·  GN per 64  ·  UTC`
         : "No trades in this range.";
     const embed = card("Price History  /  " + ranges[range], `**${safeName(item)}**\n${note}`, fields, market);
     return { embed, rows, points, first, last };
@@ -412,7 +449,7 @@ async function showTool(interaction, ctx, update, tool, setting, key) {
 
 function validSetting(tool, value) {
     return tool === "h" ? Object.hasOwn(ranges, value)
-        : /^[1-9]\d{0,9}(?:p(?:1|7|30))?$/.test(value) && Number(value.split("p")[0]) <= 1_000_000_000;
+        : /^[1-9]\d{0,9}(?:p(?:1|7|30|90|all)s?)?$/.test(value) && Number(value.split("p")[0]) <= 1_000_000_000;
 }
 
 function toolAction(interaction, ctx) {
@@ -427,7 +464,7 @@ function toolAction(interaction, ctx) {
     }
 
     const lookup = /^ncme:lookup:([hc]):([a-z0-9]+)$/.exec(id);
-    const custom = /^ncme:custom:([0-9a-f]{8})(?::(1|7|30))?$/.exec(id);
+    const custom = /^ncme:custom:([0-9a-f]{8})(?::((?:1|7|30|90|all)s?))?$/.exec(id);
     if (lookup && !validSetting(lookup[1], lookup[2])) return reject(400);
     if (interaction.type === 5) {
         if (id.startsWith("ncme:find:")) return submitSearch(data);
@@ -452,9 +489,14 @@ function toolAction(interaction, ctx) {
     if (page && validSetting(page[1], page[2])) return matches(page[1], page[2], page[4], Number(page[3]));
     const range = /^ncme:range:([0-9a-f]{8}):(1|7|30|all)$/.exec(id);
     if (range) return showTool(interaction, ctx, true, "h", range[2], range[1]);
-    const amount = /^ncme:amount:([0-9a-f]{8}):([0-9]+p[0-9]+)$/.exec(id);
+    const direction = /^ncme:(buy|sell):([0-9a-f]{8}):([0-9]+p(?:1|7|30|90|all))$/.exec(id);
+    if (direction && validSetting("c", direction[3])) {
+        const setting = direction[3] + (direction[1] === "sell" ? "s" : "");
+        return showTool(interaction, ctx, true, "c", setting, direction[2]);
+    }
+    const amount = /^ncme:amount:([0-9a-f]{8}):([0-9]+p[a-z0-9]+)$/.exec(id);
     if (amount && validSetting("c", amount[2])) return showTool(interaction, ctx, true, "c", amount[2], amount[1]);
-    const qty = /^ncme:qty:([0-9a-f]{8}):((?:64|128|256|512|1728)(?:p(?:1|7|30))?)$/.exec(id);
+    const qty = /^ncme:qty:([0-9a-f]{8}):((?:64|128|256|512|1728)(?:p(?:1|7|30|90|all)s?)?)$/.exec(id);
     if (qty) return showTool(interaction, ctx, true, "c", qty[2], qty[1]);
     const category = /^ncme:trend:([a-z_]+)$/.exec(id);
     if (category && Object.hasOwn(categories, category[1])) return trending(category[1], true);
@@ -560,6 +602,8 @@ async function fetchMarket() {
         const counts = [s?.registered_items, s?.active_items_7d, s?.historical_points];
         const supported = data?.version === 1 || (data?.version === 2 && data.valuation_days === 30
             && Number.isSafeInteger(data.generated) && data.generated > 0 && data.generated < 1e13);
+        if (data?.listing_averages !== undefined && (data.version !== 2
+            || !validListingAverages(data.listing_averages))) throw new Error();
         if (!supported || data.currency !== "GN" || data.reference_quantity !== 64
             || !counts.every(value => Number.isSafeInteger(value) && value >= 0)
             || !Array.isArray(data.items) || !data.items.length || s.registered_items !== data.items.length

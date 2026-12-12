@@ -86,13 +86,17 @@ accent and the navy PNG chart use the website palette.
   the selected period, defaulting to 30D. ALL shows the 30D quote. Period changes come from the corresponding published period,
   with N/A for missing comparisons and no invented all-time comparison.
 - **All Commodities** shows ten quotes per page, defaulting to 30D. Test both
-  alphabetical and numeric directions, 1D/7D/30D, search and Clear Search.
+  alphabetical and numeric directions, Buy/Sell, 1D/7D/30D/90D/ALL, search
+  and Clear Search.
   Missing prices sort last. New snapshots can move rows between pages.
 - **Trending** displays the four published rankings in their original order.
   Counts, volume changes and price changes come directly from NCME.
 - **Trade Calculator** defaults to Iron Ingot if present. Select a commodity,
   use a preset or enter 1 to 1,000,000,000 whole items. The total uses the
-  selected 1D, 7D or 30D unit price (default 30D) before display rounding.
+  selected period and side (default 30D Buy) before display rounding.
+  Both tools label sales, asking prices and purchase offers. Without sales,
+  Buy uses the mean best open ask and Sell uses the mean best open bid.
+  Opposite-side prices never substitute for unavailable values.
   Multiply the total by nine and round up to a whole coin, then split by
   729, 81, 9 and 1. GB, GI, GN and GC represent gold blocks, ingots,
   nuggets and coins. Details include the decimal GN reference.
@@ -138,8 +142,8 @@ rejected. The Worker accepts legacy v1 and VWAP v2 with a 30D primary quote and 
 last published snapshot, which may be old while scheduled collection is
 disabled. The fetch has a 1.5-second timeout to leave time within Discord's
 three-second response window. Failures produce a generic private message.
-Follow the [Worker-first release and rollback sequence](../README.md#compatible-release-order).
-The footer identifies legacy medians or VWAP and the source time. Each data
+Follow the [v2 release and rollback sequence](../README.md#compatible-release-order).
+The footer identifies the snapshot time. Legacy v1 medians are labelled. Each data
 view fetches the published snapshot again, with redirects blocked.
 A moderator can remove the dashboard separately.
 

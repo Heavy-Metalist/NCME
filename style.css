@@ -778,8 +778,21 @@ body {
    MARKET VALUATION PERIOD FILTERS
    ========================================= */
 
+.price-source {
+    display: block;
+    font-weight: normal;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+#market-side {
+    padding: 8px 12px;
+    margin: 0;
+}
+
 .market-period-filters {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 16px;
     margin-bottom: 12px;

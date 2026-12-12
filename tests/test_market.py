@@ -25,7 +25,8 @@ def feed(now=NOW):
     items.update({f"mod:item{i}": "Unknown" for i in range(10)})
     return {
         "version": 1, "generated": now, "every": 60, "since": "2020-01-01",
-        "items": items, "shops": [{"name": SECRET, "item": IRON, "side": "sell", "region": 1}],
+        "items": items, "shops": [{"name": SECRET, "item": IRON, "side": "sell", "region": 1,
+                                     "state": "open", "offers": [[64, 10]]}],
         "trades": [
             [end, IRON, 1, "s", 64, 8, SECRET],
             [end, IRON, 1, "s", 128, 20, SECRET],
@@ -143,7 +144,7 @@ class MarketTests(unittest.TestCase):
         result = json.loads(text)
         self.assertEqual(set(result), {"version", "source", "generated", "currency",
                          "reference_quantity", "valuation_days", "methodology",
-                         "summary", "items", "history", "period_valuations", "trends"})
+                         "summary", "items", "history", "period_valuations", "listing_averages", "trends"})
         self.assertEqual(len(result["items"]), 12)
         iron = next(item for item in result["items"] if item["id"] == IRON)
         self.assertEqual(iron["name"], "Iron Ingot")
@@ -170,6 +171,46 @@ class MarketTests(unittest.TestCase):
             row[3] = "b"
         clean = validate_market(data, NOW)
         self.assertEqual(engine.build_period_valuations(clean)["7"][IRON]["transactions"], 23)
+
+    def test_one_best_unit_price_per_open_shop(self):
+        data = feed()
+        base = data["shops"][0]
+        data["shops"] = [
+            dict(base, offers=[[4, 8], [16, 8]], stock=1),
+            dict(base, offers=[[1, 3]], stock=5000, region=2),
+            dict(base, side="buy", offers=[[1, 2], [4, 12]]),
+            dict(base, side="buy", offers=[[2, 8]]),
+            dict(base, state="sold-out", offers=[[1, 100]]),
+            dict(base, state="unpriced", offers=[]),
+            dict(base, side="buy", state="out-of-gold", offers=[[1, 100]]),
+            dict(base, side="buy", state="full", offers=[[1, 100]])
+        ]
+        clean = validate_market(data, NOW)
+        self.assertEqual(clean["listing_averages"], {IRON: {"ask": 1.75, "bid": 3.5}})
+        self.assertNotIn(SECRET, str(clean))
+
+    def test_invalid_listing_rejects_snapshot(self):
+        for offers in (None, [], [[1]], [[0, 2]], [[True, 1]], [[1, -1]], [[1, float("inf")]],
+                       [[64, 1], [1, SECRET]], [[1, 1, SECRET]]):
+            data = feed()
+            data["shops"][0]["offers"] = offers
+            with self.assertRaises(InvalidMarket):
+                validate_market(data, NOW)
+        self.assertNotIn(SECRET, self.logs.getvalue())
+
+    def test_listing_only_change_keeps_trade_statistics_and_history(self):
+        data = feed(time.time_ns() // 1_000_000)
+        def export():
+            self.source.write_text(json.dumps(data))
+            engine.main()
+            return json.loads(self.output.read_text())
+        before = export()
+        data["shops"].append(dict(data["shops"][0], item="mod:item0", offers=[[2, 3]]))
+        after = export()
+        self.assertNotIn(SECRET, str(after))
+        self.assertEqual(len(after["listing_averages"]), 2)
+        self.assertNotEqual(before.pop("listing_averages"), after.pop("listing_averages"))
+        self.assertEqual(before, after)
 
     def test_currency_calculations(self):
         engine.test_calculations()

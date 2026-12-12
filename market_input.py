@@ -113,10 +113,30 @@ def validate_market(data, now_ms, previous=None):
         ids[key] = public_id
         names[public_id] = name
 
+    # Each open shop contributes exactly one best unit price, regardless
+    # of bundle count, stock or region. Discard all identifying data here.
+    totals = {}
     for shop in shops:
         require(type(shop.get("item")) is str and shop["item"] in ids
                 and shop.get("side") in ("buy", "sell") and integer(shop.get("region")),
                 "Invalid shop reference")
+        offers = shop.get("offers")
+        require(isinstance(shop.get("state"), str) and shop["state"].strip()
+                and isinstance(offers, list), "Invalid shop state or offers")
+        if shop["state"] != "open":
+            continue
+        require(offers and all(isinstance(pair, list) and len(pair) == 2
+                               and integer(pair[0]) and price(pair[1]) for pair in offers),
+                "Invalid open offer")
+        asking = shop["side"] == "sell"
+        best = (min if asking else max)(paid / quantity for quantity, paid in offers)
+        key = (ids[shop["item"]], "ask" if asking else "bid")
+        total, count = totals.get(key, (0.0, 0))
+        totals[key] = (total + best, count + 1)
+
+    listings = {}
+    for (item, side), (total, count) in totals.items():
+        listings.setdefault(item, {})[side] = total / count
 
     def valid_reference(row):
         return (type(row[1]) is str and row[1] in ids and integer(row[2])
@@ -147,7 +167,8 @@ def validate_market(data, now_ms, previous=None):
 
     print(f"Items: {len(items)}, trades: {len(trades)}, "
           f"historical rows: {len(days)}, seven-day sales: {recent_sales}")
-    return {"generated": generated, "since_day": start_seconds // 86400, "items": names, "trades": safe_trades}
+    return {"generated": generated, "since_day": start_seconds // 86400, "items": names,
+            "trades": safe_trades, "listing_averages": listings}
 
 
 def check_previous(previous, generated, items, trades, sales):

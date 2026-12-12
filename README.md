@@ -9,8 +9,36 @@ sales average, weight each unit price by the item count, divide the sum by
 total volume, then multiply by 64. The engine mirrors the official JavaScript
 operation order in source order for coin-boundary parity. Turnover sums
 actual payments. Daily history includes VWAP, observed low and high per 64,
-quantity, transaction count and turnover. Empty periods have null prices
-(N/A). Listings never supply valuations.
+quantity, transaction count and turnover. Empty periods have null sales
+prices. Charts, turnover, volumes, changes and rankings use trades exclusively.
+
+### Price Checker
+
+All Commodities and the Trade Calculator follow the official
+[Price Checker](https://wiki.settlers-mc.org/assets/market.js?v=d54d27acf9)
+fair-price calculation across all regions. Both start on Buy and 30D.
+They support 7D, 30D, 90D and All available trades, plus NCME's 1D.
+The selected window applies only to trades. If completed sales exist,
+both directions use their VWAP. Otherwise use the following snapshot prices.
+
+| Customer direction | Eligible shops | Contribution per open shop |
+| --- | --- | --- |
+| Buy | Selling | Lowest asking price per item |
+| Sell | Buying | Highest purchase offer per item |
+
+Divide each bundle payment by its item count before selecting the best
+price. Average those per-shop prices with equal weight. Only the exact
+state `open` qualifies, regardless of inventory or desired quantity.
+No eligible price on the selected side means N/A. A Buy only or Sell only
+label points to the other direction. Listings never supply percentage changes.
+This is a fair-price estimate, without a specific shop or bundle recommendation.
+
+Only the optional v2 field `listing_averages` contains current listing data,
+keyed by public commodity ID with optional numeric `ask` and `bid` in GN per
+item. An average may reflect one contributor. No shop records, locations,
+names, individual bundles or contributor counts are exported. The snapshot
+time also applies to listings. A listing-only change triggers publication
+when a manual sync runs.
 
 - 1D includes today since 00:00 UTC. 7D and 30D include today and the
   previous six or 29 UTC dates, up to the source generation time.
@@ -37,16 +65,17 @@ valid data in memory. Discord reads Pages for each market view.
 
 ## Compatible release order
 
-1. After release approval, deploy the [dual-version Worker](discord-worker/README.md)
-   first and verify the legacy median label against the existing v1 snapshot.
-   The permanent dashboard and configuration stay unchanged.
-2. Publish the site and v2 JSON together using the existing manual workflow.
-   The old Worker rejects v2, so publishing Pages first interrupts Discord.
-   Already open pre-upgrade tabs need a one-time reload to adopt the new UI.
-3. Check the VWAP label, source timestamp, 30D default, 7D trends and one
-   calculator quote on both clients. For rollback restore the matching
-   v1 site and JSON together before reverting the Worker. Keep the dual-version
-   Worker until v2 responses have cleared from caches.
+1. After approval, manually publish Pages and its additive v2 snapshot
+   together. Keep the existing workflow guard. The current v2 Worker ignores
+   the optional listing averages and extra sales windows, so it continues
+   showing completed sales during this step.
+2. Update the [standalone Worker](discord-worker/README.md) with its existing
+   bindings. It also reads older snapshots without listings in sales-only
+   mode. Old private button IDs still work. No dashboard republication is needed.
+3. Check both directions, a listing-only quote, a completed-sale quote and
+   the snapshot time in both clients. Open pre-upgrade tabs need one reload
+   to pick up the new controls. To roll back, restore the previous v2 Worker
+   and matching Pages build. Either v2 client tolerates the other v2 export.
 
 Run `python -m unittest discover -s tests -v` and
 `node --test discord-worker/worker.test.mjs`. Serve the repository locally

@@ -70,6 +70,17 @@ class VwapTests(unittest.TestCase):
         data["since_day"] = TODAY - 58
         self.assertIsNone(engine.build_period_valuations(data)["30"]["x"]["price_change"])
 
+    def test_ninety_days_and_all_history(self):
+        data = snapshot()
+        data["since_day"] = TODAY - 120
+        add(data, "x", -89 * DAY, 64, 2)
+        add(data, "x", -89 * DAY - 1, 64, 8)
+        periods = engine.build_period_valuations(data)
+        self.assertEqual(periods["90"]["x"]["stack_price"], 2)
+        self.assertEqual(periods["all"]["x"]["stack_price"], 5)
+        self.assertIsNone(periods["all"]["x"]["price_change"])
+        self.assertIsNone(periods["30"]["x"]["stack_price"])
+
     def test_daily_weighting_and_seven_day_rankings(self):
         data = snapshot()
         for _ in range(5):

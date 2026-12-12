@@ -7,10 +7,10 @@
 
     <title>NCME | New Constance Market Exchange</title>
 
-    <link rel="stylesheet" href="style.css?v=2">
+    <link rel="stylesheet" href="style.css?v=3">
     <script id="chart-library" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" async></script>
     <script src="assets/items.js" defer></script>
-    <script src="app.js?v=2" defer></script>
+    <script src="app.js?v=3" defer></script>
 </head>
 
 <body>
@@ -106,10 +106,16 @@
                     30D
                 </button>
 
+                <button type="button" data-period="90">90D</button>
+                <button type="button" data-period="all">All</button>
+                <select id="market-side" aria-label="Price checker direction">
+                    <option value="buy">Buy</option>
+                    <option value="sell">Sell</option>
+                </select>
             </div>
 
             <p id="market-period-description">
-                VWAP · Last 30 UTC days
+                Last 30 UTC days · Completed sales first, then current asking prices
             </p>
 
             <input type="search" id="item-search"
@@ -206,11 +212,18 @@
             Estimate the market value of your commodities.
         </p>
 
+        <label for="calculator-side">I want to</label>
+        <select id="calculator-side">
+            <option value="buy">Buy</option>
+            <option value="sell">Sell</option>
+        </select>
         <label for="calculator-period">Valuation period</label>
         <select id="calculator-period">
             <option value="1">1D · Today UTC</option>
             <option value="7">7D</option>
             <option value="30" selected>30D</option>
+            <option value="90">90D</option>
+            <option value="all">All time</option>
         </select>
         <label for="calculator-item">
             Commodity
@@ -248,7 +261,7 @@
 
         <div class="calculator-valuation">
 
-            <span>Market price / 64</span>
+            <span id="calculator-source">Market price / 64</span>
 
             <strong id="calculator-stack-price">
                 -- GN
@@ -289,7 +302,7 @@
         <p id="calculator-payment"></p>
 
         <p class="calculator-disclaimer">
-            Completed-trade VWAP. Payment rounds up to the next whole coin.
+            Sales take priority over current listings. Estimates round up to a whole coin.
         </p>
 
     </div>
