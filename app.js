@@ -16,9 +16,7 @@ const CONFIG = {
 
 const state = {
     marketData: null,
-    selectedItem: null,
-    selectedRange: 7,
-    chart: null,
+    panels: [],
     lastUpdated: null,
     marketPeriod: "7",
     sortColumn: "name",
@@ -103,10 +101,10 @@ async function loadMarketData() {
         status.style.color = "#4ade80";
 
         updateOverview();
-renderMarketTable();
-populateItemSelector();
-renderMarketTrends();
-populateCalculatorSelector();
+        renderMarketTable();
+        refreshHistory();
+        renderMarketTrends();
+        populateCalculatorSelector();
 
         console.log("NCME MARKET DATA LOADED", data);
 
@@ -300,96 +298,48 @@ function initializeMarketSearch() {
 // HISTORICAL PRICE CHARTS
 // =========================================
 
-function populateItemSelector() {
+function refreshHistory() {
+    const ranked = [...state.marketData.items].sort(
+        (a, b) => b.transactions_7d - a.transactions_7d
+    );
 
-    const selector = document.getElementById("item-selector");
-
-    const previousSelection = state.selectedItem;
-
-    selector.replaceChildren();
-
-    const placeholder = document.createElement("option");
-
-    placeholder.value = "";
-    placeholder.textContent = "Select a commodity";
-
-    selector.appendChild(placeholder);
-
-    state.marketData.items.forEach(item => {
-
-        const option = document.createElement("option");
-
-        option.value = item.id;
-        option.textContent = item.name;
-
-        selector.appendChild(option);
+    state.panels.forEach((panel, index) => {
+        // Keep the selected ID even if a snapshot temporarily omits it.
+        panel.itemId ??= ranked[index]?.id;
+        renderPriceChart(panel);
+        if (panel.picker.open) showMatches(panel);
     });
-
-    state.selectedItem =
-        previousSelection ||
-        "minecraft:iron_ingot";
-
-    selector.value = state.selectedItem;
-
-    renderPriceChart();
 }
 
-function renderPriceChart() {
+function renderPriceChart(panel) {
+    const { root, itemId, range } = panel;
+    const item = state.marketData.items.find(entry => entry.id === itemId);
+    const summary = root.querySelector("summary");
+    const price = root.querySelector(".quote strong");
+    const change = root.querySelector(".change");
+    const message = root.querySelector(".chart-container p");
+    const canvas = root.querySelector("canvas");
 
-    if (!state.marketData) return;
+    panel.chart?.destroy();
+    panel.chart = null;
+    summary.replaceChildren();
+    if (itemId) summary.append(createCommodityIcon(itemId));
+    const name = document.createElement("span");
+    name.textContent = item?.name ?? itemId ?? "Select commodity";
+    summary.append(name);
+    summary.title = name.textContent;
+    canvas.setAttribute("aria-label", name.textContent + " daily median price in GN per 64 items");
 
-    const item = state.marketData.items.find(
-        item => item.id === state.selectedItem
-    );
+    price.textContent = item?.stack_price == null
+        ? (item ? "No recent trades" : "Unavailable")
+        : `${formatNumber(item.stack_price, 4)} GN / 64`;
+    const delta = item?.price_change_7d;
+    change.textContent = `${formatPriceChange(delta)} · 7D`;
+    change.className = "change " + (delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
 
-    if (state.chart) {
-        state.chart.destroy();
-        state.chart = null;
-    }
+    let records = state.marketData.history?.[itemId] ?? [];
 
-    const selectedName = document.getElementById(
-        "selected-item"
-    );
-
-    const currentPrice = document.getElementById(
-        "current-price"
-    );
-
-    const change = document.getElementById(
-        "price-change"
-    );
-
-    if (!item) {
-
-        selectedName.textContent = "Select a commodity";
-        currentPrice.textContent = "-- GN";
-        change.textContent = "N/A";
-        change.className = "neutral";
-
-        return;
-    }
-
-    selectedName.textContent = item.name;
-
-    currentPrice.textContent =
-        item.stack_price === null
-            ? "No recent trades"
-            : `${formatNumber(item.stack_price, 4)} GN / 64`;
-
-    change.textContent = formatPriceChange(
-        item.price_change_7d
-    );
-
-    change.className =
-        item.price_change_7d > 0 ? "positive" :
-        item.price_change_7d < 0 ? "negative" :
-        "neutral";
-
-    let records = [
-        ...(state.marketData.history[item.id] || [])
-    ];
-
-    if (state.selectedRange !== "all") {
+    if (records.length && range !== "all") {
 
         const cutoff = new Date(
             state.marketData.generated
@@ -399,7 +349,7 @@ function renderPriceChart() {
 
         cutoff.setUTCDate(
             cutoff.getUTCDate() -
-            Number(state.selectedRange) + 1
+            Number(range) + 1
         );
 
         const cutoffDate = cutoff
@@ -411,12 +361,14 @@ function renderPriceChart() {
         );
     }
 
-    const canvas = document.getElementById(
-        "price-chart"
-    );
+    message.hidden = records.length > 0 && typeof Chart !== "undefined";
+    canvas.hidden = !message.hidden;
+    if (!message.hidden) {
+        message.textContent = records.length ? "Chart unavailable" : "No trades in this range";
+        return;
+    }
 
-    state.chart = new Chart(canvas, {
-
+    panel.chart = new Chart(canvas, {
         type: "line",
 
         data: {
@@ -435,7 +387,7 @@ function renderPriceChart() {
 
                 borderWidth: 2,
 
-                pointRadius: 3,
+                pointRadius: records.length > 15 ? 0 : 3,
 
                 pointHoverRadius: 6,
 
@@ -450,6 +402,7 @@ function renderPriceChart() {
 
         options: {
 
+            animation: false,
             responsive: true,
 
             maintainAspectRatio: false,
@@ -501,7 +454,11 @@ function renderPriceChart() {
 
                     ticks: {
                         color: "#94a3b8",
-                        maxTicksLimit: 12
+                        maxTicksLimit: 6,
+                        maxRotation: 0,
+                        callback(value) {
+                            return this.getLabelForValue(value).slice(5);
+                        }
                     },
 
                     grid: {
@@ -512,17 +469,11 @@ function renderPriceChart() {
                 y: {
 
                     ticks: {
-                        color: "#94a3b8"
+                        color: "#94a3b8",
+                        maxTicksLimit: 5
                     },
-
                     grid: {
                         color: "#25303d"
-                    },
-
-                    title: {
-                        display: true,
-                        text: "Gold Nuggets / 64 items",
-                        color: "#94a3b8"
                     }
                 }
             }
@@ -530,42 +481,78 @@ function renderPriceChart() {
     });
 }
 
+function selectCommodity(panel, id) {
+    panel.itemId = id;
+    panel.picker.open = false;
+    renderPriceChart(panel);
+    panel.root.querySelector("summary").focus({ preventScroll: true });
+}
+
+function showMatches(panel) {
+    const query = panel.search.value.trim().toLowerCase();
+    const results = panel.root.querySelector(".results");
+    results.replaceChildren();
+    for (const item of state.marketData?.items ?? []) {
+        if (!item.name.toLowerCase().includes(query) && !item.id.toLowerCase().includes(query)) continue;
+        const button = document.createElement("button");
+        button.textContent = item.name;
+        button.title = item.id;
+        button.addEventListener("click", () => selectCommodity(panel, item.id));
+        results.append(button);
+    }
+    if (!results.childElementCount) results.textContent = "No matching commodities";
+    results.scrollTop = 0;
+}
+
 function initializePriceHistory() {
+    const template = document.getElementById("history-template");
+    const grid = document.querySelector(".history-grid");
+    for (let index = 0; index < 4; index++) {
+        const root = template.content.firstElementChild.cloneNode(true);
+        root.setAttribute("aria-label", `Price chart ${index + 1}`);
+        grid.append(root);
+        const picker = root.querySelector(".picker");
+        const search = picker.querySelector("input");
+        const panel = { root, picker, search, range: "7" };
+        state.panels.push(panel);
 
-    document.getElementById("item-selector")
-        .addEventListener("change", event => {
-
-            state.selectedItem = event.target.value;
-
-            renderPriceChart();
+        picker.querySelector("summary").addEventListener("click", () => {
+            if (picker.open) return;
+            search.value = "";
+            showMatches(panel);
+        });
+        picker.addEventListener("toggle", () => {
+            if (picker.open) search.focus();
+        });
+        search.addEventListener("input", () => showMatches(panel));
+        picker.addEventListener("keydown", event => {
+            if (event.key === "Escape") {
+                picker.open = false;
+                picker.querySelector("summary").focus();
+            } else if (event.target === search && event.key === "Enter") {
+                event.preventDefault();
+                picker.querySelector(".results button")?.click();
+            }
+        });
+        picker.addEventListener("focusout", event => {
+            if (event.relatedTarget && !picker.contains(event.relatedTarget)) picker.open = false;
         });
 
-    document.querySelectorAll(".time-filters button")
-        .forEach(button => {
-
-            if (button.dataset.range === "1") {
-                button.textContent = "TODAY";
-            }
-
-            button.classList.toggle(
-                "active",
-                button.dataset.range === String(state.selectedRange)
-            );
-
+        const buttons = root.querySelectorAll("[data-range]");
+        buttons.forEach(button => {
             button.addEventListener("click", () => {
-
-                state.selectedRange = button.dataset.range;
-
-                document.querySelectorAll(".time-filters button")
-                    .forEach(btn =>
-                        btn.classList.remove("active")
-                    );
-
-                button.classList.add("active");
-
-                renderPriceChart();
+                panel.range = button.dataset.range;
+                buttons.forEach(btn => btn.setAttribute("aria-pressed", btn === button));
+                if (state.marketData) renderPriceChart(panel);
             });
         });
+    }
+
+    document.addEventListener("click", event => {
+        for (const { picker } of state.panels) {
+            if (!picker.contains(event.target)) picker.open = false;
+        }
+    });
 }
 
 // =========================================
@@ -925,24 +912,8 @@ function openCommodityHistory(itemId) {
 
     if (!item) return;
 
-    // Select the commodity
-
-    state.selectedItem = itemId;
-
-    document.getElementById("item-selector").value =
-        itemId;
-
-    // Switch to the Price History tab
-
-    const historyTab = document.querySelector(
-        '.tab[data-tab="history"]'
-    );
-
-    historyTab.click();
-
-    // Render the selected commodity chart
-
-    renderPriceChart();
+    document.querySelector('.tab[data-tab="history"]').click();
+    selectCommodity(state.panels[0], itemId);
 
     // Scroll to the top of the page
 

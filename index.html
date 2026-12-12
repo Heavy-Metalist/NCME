@@ -21,25 +21,17 @@
             <p>New Constance Market Exchange</p>
         </div>
 
-        <div id="market-status">
-            Connecting to market...
-        </div>
+        <nav class="navigation" aria-label="Market">
+            <button class="tab active" data-tab="history">Price History</button>
+            <button class="tab" data-tab="items">All Items</button>
+            <button class="tab" data-tab="trending">Trending</button>
+        </nav>
+
+        <div id="market-status" role="status">Connecting to market...</div>
     </header>
 
-    <nav class="navigation">
-        <button class="tab active" data-tab="overview">Overview</button>
-        <button class="tab" data-tab="history">Price History</button>
-        <button class="tab" data-tab="items">All Items</button>
-        <button class="tab" data-tab="trending">Trending</button>
-    </nav>
-
     <main>
-
-        <!-- MARKET OVERVIEW -->
-
-        <section id="overview" class="tab-content active">
-            <h2>Market Overview</h2>
-
+        <section id="history" class="tab-content active" aria-label="Price History">
             <div class="market-stats">
                 <div class="stat-card">
                     <h3>Market Items</h3>
@@ -47,47 +39,47 @@
                 </div>
 
                 <div class="stat-card">
-                    <h3>Transactions</h3>
+                    <h3>Transactions · 7D</h3>
                     <p id="total-trades">--</p>
                 </div>
 
                 <div class="stat-card">
-                    <h3>Trading Volume</h3>
+                    <h3>Trading Volume · 7D</h3>
                     <p id="total-volume">--</p>
                 </div>
 
                 <div class="stat-card">
-                    <h3>Market Turnover</h3>
+                    <h3>Market Turnover · 7D</h3>
                     <p id="total-turnover">--</p>
                 </div>
             </div>
-        </section>
 
-        <!-- PRICE HISTORY -->
-
-        <section id="history" class="tab-content">
-            <h2>Commodity Price History</h2>
-
-            <select id="item-selector">
-                <option value="">Select a commodity</option>
-            </select>
-
-            <div class="price-display">
-                <h3 id="selected-item">--</h3>
-                <h2 id="current-price">-- GN</h2>
-                <span id="price-change">--%</span>
-            </div>
-
-            <div class="time-filters">
-                <button data-range="1">24H</button>
-                <button data-range="7">7D</button>
-                <button data-range="30">30D</button>
-                <button data-range="all">ALL</button>
-            </div>
-
-            <div class="chart-container">
-                <canvas id="price-chart"></canvas>
-            </div>
+            <div class="history-grid"></div>
+            <template id="history-template">
+                <article class="history-panel">
+                    <details class="picker">
+                        <summary>Select commodity</summary>
+                        <div class="picker-menu">
+                            <input type="search" placeholder="Search by name or ID" aria-label="Search commodities">
+                            <div class="results"></div>
+                        </div>
+                    </details>
+                    <div class="time-filters" role="group" aria-label="Chart range">
+                        <button data-range="1">Today</button>
+                        <button data-range="7" aria-pressed="true">7D</button>
+                        <button data-range="30">30D</button>
+                        <button data-range="all">All</button>
+                    </div>
+                    <div class="quote">
+                        <strong>--</strong>
+                        <span class="change"></span>
+                    </div>
+                    <div class="chart-container">
+                        <canvas role="img"></canvas>
+                        <p hidden></p>
+                    </div>
+                </article>
+            </template>
         </section>
 
         <!-- ALL MARKET ITEMS -->
