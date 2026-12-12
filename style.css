@@ -721,3 +721,30 @@ body {
 }
 
 
+
+.commodity-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.commodity-icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    shape-rendering: crispEdges;
+}
+
+#market-table td:first-child {
+    min-width: 10rem;
+}
+
+.trend-row .clickable-commodity {
+    min-width: 0;
+}
+
+.trend-row > :last-child {
+    flex: none;
+}

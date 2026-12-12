@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+  <!-- Original NCME artwork, CC0 1.0. All symbols use a 16 by 16 grid. -->
+  <g id="cube">
+    <path fill="currentColor" d="M1 4h3V3h3V2h2v1h3v1h3v9h-3v1H9v1H7v-1H4v-1H1z"/>
+    <path fill="#fff" opacity=".32" d="M1 4h3V3h3V2h2v1h3v1h3v1h-3v1H9v1H7V6H4V5H1z"/>
+    <path opacity=".36" d="M8 7h1V6h3V5h3v8h-3v1H9v1H8z"/>
+  </g>
+  <g id="block"><use href="#cube"/><path opacity=".22" d="M2 7h2v2H2zm3 3h2v1H5zm5-2h3v1h-3zm2 3h2v1h-2z"/></g>
+  <g id="log"><use href="#cube"/><path fill="#ffe5ae" opacity=".65" d="M4 4h3V3h2v1h3v1H9v1H7V5H4z"/><path opacity=".32" d="M2 6h1v6H2zm3 2h1v6H5zm5-1h1v6h-1zm3-1h1v5h-1z"/></g>
+  <g id="brick"><use href="#cube"/><path fill="#fff" opacity=".45" d="M1 8h6v1H1zm8 1h6v1H9zM4 6h1v2H4zm-1 5h1v2H3zm9-5h1v3h-1z"/></g>
+  <g id="gem">
+    <path fill="currentColor" d="M5 1h6v2h2v2h2v5h-2v2h-2v2H5v-2H3v-2H1V5h2V3h2z"/>
+    <path fill="#fff" opacity=".8" d="M5 3h5v1H6v2H4v2H3V5h2z"/>
+    <path opacity=".32" d="M5 12h5v-2h2V8h1V5h2v5h-2v2h-2v2H5z"/>
+  </g>
+  <g id="ore"><path fill="currentColor" d="M2 7h2V4h3V2h6v2h2v7h-3v2H8v2H3v-2H1V9h1z"/><path opacity=".35" d="M2 11h5V8h4V6h4v5h-3v2H8v2H3v-2H2z"/><path fill="white" opacity=".6" d="M4 5h3v2H4zm4-2h3v1H8z"/></g>
+  <g id="bar"><path fill="currentColor" d="M1 8h2V6h3V4h3V2h5v2h1v6h-3v2H9v2H2v-2H1z"/><path opacity=".4" d="M7 10h2V8h3V6h3v4h-3v2H9v2H7z"/><path fill="white" opacity=".6" d="M2 8h2V6h3V4h3V3h3v1h-2v2H8v2H5v1H2z"/></g>
+  <g id="dust"><path fill="currentColor" d="M1 11h2V9h2V6h2V3h3v4h2v2h2v2h1v3H1zM2 5h2v2H2zm10-3h2v2h-2z"/><path opacity=".3" d="M1 12h8V9h2v2h4v3H1z"/></g>
+  <g id="bottle"><path fill="#c6e7ff" d="M5 2h6v2h-1v3h2v2h2v5h-2v1H4v-1H2V9h2V7h2V4H5z"/><path fill="#b57647" d="M6 1h4v2H6z"/><path fill="currentColor" d="M5 9h6v1h2v3h-2v1H5v-1H3v-3h2z"/><path fill="white" d="M4 10h2v2H4zM7 4h1v3H7z"/></g>
+  <g id="fruit"><path fill="#78af40" d="M7 1h2v4H7zm2 1h4v1H9z"/><path fill="currentColor" d="M3 4h4v1h2V4h4v2h2v5h-2v3H9v-1H7v1H3v-3H1V6h2z"/><path fill="white" opacity=".6" d="M3 6h3v1H4v2H3z"/><path opacity=".28" d="M9 12h3v-2h3v1h-2v3H9z"/></g>
+  <g id="food"><use href="#ore"/><path fill="#fff0bd" d="M6 5h2v2H6zm4 3h2v2h-2zm-6 2h2v2H4z"/></g>
+  <g id="fish"><path fill="currentColor" d="M1 5h2v2h2V5h3V4h5v2h2v5h-3v1H6v-2H3v2H1z"/><path fill="#fff" opacity=".6" d="M5 9h9v2H6z"/><path d="M11 6h2v2h-2z"/></g>
+  <g id="plant"><path fill="currentColor" d="M7 3h2v12H7zM1 2h4v2h2v4H4V6H1zm9 2h2V2h3v5h-2v2H9zM2 9h3v1h2v3H4v-2H2z"/><path fill="#fff" opacity=".35" d="M1 2h4v2H1zm11 0h3v2h-3z"/></g>
+  <g id="book"><path fill="currentColor" d="M2 3h3V2h4V1h4v2h2v10h-4v1H7v1H2z"/><path fill="#fff0c8" d="M3 11h4v-1h4V9h3v3h-4v1H6v1H3z"/><path opacity=".32" d="M2 3h2v8H2z"/></g>
+  <g id="bowl"><path fill="#965932" d="M1 7h14v3h-2v2h-2v2H5v-2H3v-2H1z"/><path fill="currentColor" d="M2 6h3V5h6v1h3v2H2z"/></g>
+  <g id="bucket"><path fill="#b7c5d0" d="M2 3h12v6h-1v5H4V9H2z"/><path opacity=".4" d="M9 8h4v6H9z"/><path fill="currentColor" d="M3 4h10v3H3z"/></g>
+  <g id="rod"><path fill="currentColor" d="M1 13h2v-2h2V9h2V7h2V5h2V3h2V1h2v4h-2v2h-2v2H9v2H7v2H5v2H1z"/></g>
+  <g id="pick"><use href="#rod" color="#bc8051"/><path fill="currentColor" d="M4 1h7v1h2v2h2v8h-2V7h-2V5H9V3H4z"/></g>
+  <g id="sword"><use href="#rod"/><path fill="#ad7849" d="M1 13h2v-2H1V9h3v2h2v2h2v2H6v-2H4v2H1z"/></g>
+  <g id="helm"><path fill="currentColor" d="M2 4h2V2h8v2h2v9h-3V8H5v5H2z"/><path fill="white" d="M4 4h5v1H4z"/></g>
+  <g id="legs"><path fill="currentColor" d="M3 2h10v13H9V8H7v7H3z"/><path opacity=".35" d="M3 4h10v2H3z"/></g>
+  <g id="light"><path fill="currentColor" d="M6 1h4v3h2v2h1v8H3V6h1V4h2z"/><path fill="#ffbe47" d="M5 6h6v6H5z"/><path fill="#fff3ac" d="M6 8h3v3H6z"/></g>
+  <g id="carrot"><path fill="currentColor" d="M1 15v-4h2V8h2V5h5v2h2v4H9v2H6v2z"/><path fill="#77b636" d="M8 5V1h3v3h2V2h2v5h-5V5z"/></g>
+  <g id="cart"><path fill="currentColor" d="M1 4h14v4h-1v3H2V8H1z"/><path fill="#454b56" d="M2 5h12v2H2zm1 6h3v3H3zm7 0h3v3h-3z"/></g>
+  <g id="arrow"><use href="#rod" color="#bd8850"/><path fill="currentColor" d="M9 1h6v6h-2V5h-2V3H9zM1 9h2v4h4v2H1z"/></g>
+  <g id="banner"><path fill="#aa7752" d="M7 2h2v13H7z"/><path fill="currentColor" d="M4 1h8v11H4z"/></g>
+  <g id="tnt"><use href="#cube"/><path fill="#eee" d="M1 7h3v1h8V7h3v4h-3v1H4v-1H1z"/><path d="M5 9h6v1H9v1H7v-1H5z"/></g>
+  <g id="shears"><path fill="currentColor" d="M2 2h2v3h2v2h4V5h2V2h2v5h-2v2H4V7H2z"/><path fill="#dc5642" d="M2 9h5v5H2zm7 0h5v5H9z"/><path d="M3 10h2v2H3zm8 0h2v2h-2z"/></g>
+  <g id="string"><path fill="none" stroke="currentColor" stroke-width="2" d="M1 14h5V5h7v6H3V2h6"/></g>
+</svg>

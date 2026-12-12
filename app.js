@@ -246,8 +246,6 @@ function renderMarketTable() {
 
         const name = document.createElement("td");
 
-        name.textContent = item.name;
-
         makeCommodityClickable(name, item);
 
         const quantity = document.createElement("td");
@@ -600,9 +598,8 @@ function renderTrendList(containerId, items, metric) {
 
         const name = document.createElement("span");
 
-        name.textContent = `${index + 1}. ${item.name}`;
-name.textContent = `${index + 1}. ${item.name}`;
-makeCommodityClickable(name, item);
+        makeCommodityClickable(name, item, index + 1);
+
         const value = document.createElement("span");
 
         if (metric === "transactions_7d") {
@@ -955,7 +952,13 @@ function openCommodityHistory(itemId) {
     });
 }
 
-function makeCommodityClickable(element, item) {
+function makeCommodityClickable(element, item, rank) {
+
+    const label = document.createElement("span");
+    label.className = "commodity-label";
+    if (rank) label.append(`${rank}. `);
+    label.append(createCommodityIcon(item.id), item.name);
+    element.append(label);
 
     element.classList.add("clickable-commodity");
 
