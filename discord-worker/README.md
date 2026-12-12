@@ -1,4 +1,4 @@
-# NCME Discord Worker · Phase 2A
+# NCME Discord Worker · Phase 2B
 
 Deploy **only `worker.mjs`** to the existing `ncme-discord` Cloudflare Worker.
 It is a standalone ES module using Web Crypto and Fetch. There is no Gateway
@@ -67,26 +67,38 @@ logs or the Worker. Avoid shell tracing. The CLI has no credential prompt.
 
 ## Verify and operate
 
-For an existing Phase 1 installation, redeploy only `worker.mjs` with the
-same bindings. Leave the permanent dashboard in place.
+For an existing installation, redeploy only `worker.mjs` with the same
+bindings. Leave the permanent dashboard in place. Start a fresh session
+from it to see the new controls.
 
-Click all four buttons in Discord. The dashboard should remain in the
-channel and only the clicking user should see each reply. Price History
-reports daily record count, All Commodities reports item count, Trending
-reports the seven-day active count and Trade Calculator explains the price
-unit. Detailed tools are deferred. Replies allow no mentions and include
-no links or free text from market data.
+Each dashboard click starts a private response (type 4, flag 64). All
+subsequent section and page changes update that message in place (type 7).
+Main Menu resets the view to the four private section buttons without
+fetching data. The dashboard should remain unchanged for other members.
 
-Each dashboard click starts a new ephemeral message (type 4, flag 64).
-Use the buttons beneath that message to switch sections in place (type 7).
-The highlighted button shows the selected section and can retry a failed
-lookup. Close Session replaces the private content and removes the controls
-without a market request. A second member should be able to navigate their
-own private message independently. Sessions last as long as Discord keeps
-the ephemeral message available. The Worker stores no session data.
+All Commodities opens on page one in alphabetical order with 7D selected.
+Check Previous and Next, both alphabetical and price directions, and 1D,
+7D and 1M. Each page contains up to ten commodities. The Worker reads
+`stack_price` and `price_change` from the published `period_valuations`
+keys 1, 7 and 30. Missing values display as N/A. Missing prices sort last
+in both price directions. A missing 30-day comparison is expected.
 
-Only signed button interactions from this application, server, channel and
-bot author are accepted. Signatures cover the original timestamp and bytes.
+Search opens a Discord modal (type 9) for a case-insensitive name fragment
+of up to 48 characters. Blank input or Clear Search resets the filter.
+Use commodity names only. The normalized filter, period, order and page
+travel in the private component IDs. No sessions are stored on the Worker.
+Pages reflect the latest published snapshot on each interaction. Results
+can shift when prices or available commodities change. Reopening All
+Commodities from the navigation resets the browser to its defaults.
+
+Price History, Trending and Trade Calculator retain their preliminary
+summaries. No links, mentions or shop metadata are included in responses.
+During outages, use the private navigation to retry or return to Main Menu.
+
+Only signed buttons and search modal submissions from the configured
+application, server, channel and bot author are accepted. Search and
+updates require an ephemeral source message. Signatures cover the original
+timestamp and bytes.
 The age window is five minutes with 30 seconds of future clock tolerance.
 There is no replay database. A valid replay inside that window can repeat
 a read but cannot publish or edit a dashboard.
