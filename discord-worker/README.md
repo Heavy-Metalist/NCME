@@ -1,4 +1,4 @@
-# NCME Discord Worker · Phase 1
+# NCME Discord Worker · Phase 2A
 
 Deploy **only `worker.mjs`** to the existing `ncme-discord` Cloudflare Worker.
 It is a standalone ES module using Web Crypto and Fetch. There is no Gateway
@@ -67,12 +67,23 @@ logs or the Worker. Avoid shell tracing. The CLI has no credential prompt.
 
 ## Verify and operate
 
+For an existing Phase 1 installation, redeploy only `worker.mjs` with the
+same bindings. Leave the permanent dashboard in place.
+
 Click all four buttons in Discord. The dashboard should remain in the
 channel and only the clicking user should see each reply. Price History
 reports daily record count, All Commodities reports item count, Trending
 reports the seven-day active count and Trade Calculator explains the price
 unit. Detailed tools are deferred. Replies allow no mentions and include
 no links or free text from market data.
+
+Each dashboard click starts a new ephemeral message (type 4, flag 64).
+Use the buttons beneath that message to switch sections in place (type 7).
+The highlighted button shows the selected section and can retry a failed
+lookup. Close Session replaces the private content and removes the controls
+without a market request. A second member should be able to navigate their
+own private message independently. Sessions last as long as Discord keeps
+the ephemeral message available. The Worker stores no session data.
 
 Only signed button interactions from this application, server, channel and
 bot author are accepted. Signatures cover the original timestamp and bytes.

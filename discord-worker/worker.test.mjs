@@ -211,3 +211,109 @@ test("slow market download is aborted before Discord's acknowledgement deadline"
     assert.equal(reply.data.flags, 64);
     assert.match(reply.data.content, /temporarily unavailable/);
 });
+
+const alice = "200000000000000001";
+const bob = "200000000000000002";
+
+async function click(custom_id, user, message = {}) {
+    const request = await signed({
+        ...interaction,
+        member: { user: { id: user } },
+        message: { ...interaction.message, ...message },
+        data: { component_type: 2, custom_id }
+    });
+    return worker.fetch(request, env);
+}
+
+function privateMessage(owner) {
+    return { flags: 64, interaction_metadata: { user: { id: owner } } };
+}
+
+function controls(reply, selected) {
+    assert.deepEqual(reply.data.allowed_mentions, { parse: [] });
+    assert.equal(reply.data.components.length, 1);
+    const [row] = reply.data.components;
+    assert.equal(row.type, 1);
+    assert.deepEqual(row.components.map(button => button.label), [
+        "Price History", "All Commodities", "Trending", "Trade Calculator", "Close Session"
+    ]);
+    assert.deepEqual(row.components.map(button => button.style),
+        [0, 1, 2, 3].map(i => i === selected ? 1 : 2).concat(4));
+    assert.equal(new Set(row.components.map(button => button.custom_id)).size, 5);
+    assert.ok(row.components.every(button => button.type === 2 && !button.disabled));
+    return row.components.map(button => button.custom_id);
+}
+
+test("permanent controls create private sessions, then all five controls edit only that session", async () => {
+    const publicButtons = dashboard().components[0].components;
+    assert.deepEqual(publicButtons.map(b => b.custom_id),
+        ["ncme:history", "ncme:items", "ncme:trending", "ncme:calculator"]);
+    for (const [index, button] of publicButtons.entries()) {
+        const reply = await (await click(button.custom_id, alice, {flags: 0})).json();
+        assert.equal(reply.type, 4);
+        assert.equal(reply.data.flags, 64);
+        const ids = controls(reply, index);
+        assert.ok(publicButtons.every(b => !ids.includes(b.custom_id)));
+    }
+
+    let reply = await (await click("ncme:history", alice)).json();
+    let ids = controls(reply, 0);
+    for (const index of [1, 2, 3, 0]) {
+        reply = await (await click(ids[index], alice, privateMessage(alice))).json();
+        assert.equal(reply.type, 7);
+        assert.equal(reply.data.flags, undefined);
+        assert.ok(reply.data.content.includes(publicButtons[index].label));
+        ids = controls(reply, index);
+    }
+    const beforeClose = calls.length;
+    const closed = await (await click(ids[4], alice, privateMessage(alice))).json();
+    assert.deepEqual(closed, {
+        type: 7, data: {content: "Session closed.", components: [], allowed_mentions: {parse: []}}
+    });
+    assert.equal(calls.length, beforeClose);
+});
+
+test("private IDs cannot update the dashboard, even if a close button is copied", async () => {
+    const ids = controls(await (await click("ncme:items", alice)).json(), 1);
+    calls = [];
+    for (const id of ids) {
+        for (const message of [{}, {flags: 0}, {flags: 4}, {flags: "64"}, {flags: -1}]) {
+            assert.equal((await click(id, alice, message)).status, 400);
+        }
+    }
+    assert.equal((await click("ncme:items", alice, privateMessage(alice))).status, 400);
+    assert.equal((await click("ncme:session:other", alice, privateMessage(alice))).status, 400);
+    assert.deepEqual(calls, []);
+});
+
+test("interleaved users navigate independently and cannot act on each other's message", async () => {
+    const ids = controls(await (await click("ncme:history", alice)).json(), 0);
+    controls(await (await click("ncme:trending", bob)).json(), 2);
+    assert.equal((await click(ids[1], bob, privateMessage(alice))).status, 403);
+    assert.equal((await click(ids[4], alice, privateMessage(bob))).status, 403);
+    const legacy = {flags: 64, interaction: {user: {id: bob}}};
+    assert.equal((await click(ids[4], alice, legacy)).status, 403);
+    controls(await (await click(ids[3], bob, legacy)).json(), 3);
+    await click(ids[4], bob, legacy);
+    controls(await (await click(ids[1], alice, {...privateMessage(alice), flags: 68})).json(), 1);
+});
+
+test("an outage keeps private controls usable for retry and closure", async () => {
+    const healthy = globalThis.fetch;
+    globalThis.fetch = async () => { throw new Error("private diagnostic"); };
+    const initial = await (await click("ncme:calculator", alice)).json();
+    assert.equal(initial.type, 4);
+    assert.equal(initial.data.flags, 64);
+    const ids = controls(initial, 3);
+    const message = privateMessage(alice);
+    const outage = await (await click(ids[2], alice, message)).json();
+    assert.equal(outage.type, 7);
+    assert.match(outage.data.content, /temporarily unavailable/);
+    assert.doesNotMatch(JSON.stringify(outage), /private diagnostic|https?:|@/);
+    controls(outage, 2);
+    globalThis.fetch = healthy;
+    const retry = await (await click(ids[2], alice, message)).json();
+    assert.equal(retry.type, 7);
+    assert.match(retry.data.content, /commodities traded/);
+    controls(retry, 2);
+});
