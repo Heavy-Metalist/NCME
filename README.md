@@ -16,7 +16,27 @@ item. Unknown IDs use a muted cube. Keep new sprite shapes within the
 
 ## Market synchronization safeguards
 
-The manual Pages workflow runs `python -m unittest discover -s tests -v`
+### Timing and approval
+
+The workflow declares a 15-minute UTC cadence at minutes 07, 22, 37 and 52.
+**Automated collection is disabled.** GitHub may show skipped scheduled runs.
+Only manual dispatch can start the sync job. Once Settlers confirms permission
+for that cadence, remove the manual-only job guard and its comment in
+`.github/workflows/market-sync.yml` and update the matching assertion in
+`tests/test_market_publish.py` in the same reviewed change. Do not remove
+the deployment conditions. All runs share a concurrency group. GitHub may
+delay scheduled runs and replace an older pending run with a newer one.
+
+### Publication
+
+After validation, compare the public export with the deployed JSON. Ignore
+key order and generation time changes within the same UTC day. A new UTC
+date moves the chart windows, so it triggers publication even on quiet days.
+The displayed update time reflects the last published snapshot. For frontend
+releases with unchanged market data, select `force_deploy` on manual dispatch.
+This bypasses only the change check.
+
+The Pages workflow runs `python -m unittest discover -s tests -v`
 before downloading data. The runner compares the source with the currently
 published NCME snapshot. A failed download, test, validation or build stops
 the job before Pages upload. The dependent deployment job requires success.

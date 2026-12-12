@@ -3,6 +3,13 @@ name: NCME Market Synchronization
 
 on:
   workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: Publish website changes even when market data is unchanged
+        type: boolean
+        default: false
+  schedule:
+    - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
@@ -15,6 +22,10 @@ concurrency:
 
 jobs:
   sync-market:
+    # Remove this guard only after Settlers approves automated collection.
+    if: github.event_name == 'workflow_dispatch'
+    outputs:
+      publish: ${{ steps.market.outputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -31,6 +42,9 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Validate market and build public aggregates
+        id: market
+        env:
+          FORCE_DEPLOY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy }}
         shell: bash
         run: |
           set -euo pipefail
@@ -46,8 +60,10 @@ jobs:
           download "https://heavy-metalist.github.io/NCME/data/market.json" "$NCME_PREVIOUS"
           download "https://wiki.settlers-mc.org/data/market.json" "$NCME_SOURCE"
           python market_engine.py
+          python market_publish.py >> "$GITHUB_OUTPUT"
 
       - name: Prepare NCME website
+        if: steps.market.outputs.publish == 'true'
         run: |
           mkdir -p _site/data
           cp index.html _site/
@@ -57,15 +73,18 @@ jobs:
           cp data/market.json _site/data/
 
       - name: Configure GitHub Pages
+        if: steps.market.outputs.publish == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload NCME website
+        if: steps.market.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: "_site"
 
   deploy:
     needs: sync-market
+    if: needs.sync-market.outputs.publish == 'true'
     runs-on: ubuntu-latest
 
     environment:
