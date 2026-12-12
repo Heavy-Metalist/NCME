@@ -412,7 +412,7 @@ test("10 per page, boundaries, exact period values, changes and missing prices",
         assert.ok(display(reply).includes("Page " + page + "/3"));
         assert.equal(display(reply).match(/Item \d+/g).length, count);
     }
-    assert.equal(reply.data.components[2].components[1].disabled, true);
+    assert.equal(reply.data.components[2].components[2].disabled, true);
     reply = await press(reply, "Previous");
     assert.equal(reply.type, 7);
     assert.match(display(reply), /Page 2\/3/);
@@ -561,12 +561,12 @@ async function unpack(edit) {
     assert.doesNotMatch(JSON.stringify(data), /test-interaction-only|https?:|@everyone/);
     const png = Buffer.from(await file.arrayBuffer());
     assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-    assert.equal(png.readUInt32BE(16), 840);
-    assert.equal(png.readUInt32BE(20), 368);
+    assert.equal(png.readUInt32BE(16), 1280);
+    assert.equal(png.readUInt32BE(20), 600);
     const idat = png.indexOf("IDAT");
     const {inflateSync} = await import("node:zlib");
     const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
-    assert.equal(pixels.length, 841 * 368);
+    assert.equal(pixels.length, 1281 * 600);
     assert.ok(pixels.includes(3));
     return {data, pixels, filename: file.name};
 }
@@ -581,7 +581,7 @@ test("defer private chart, replace attachment across ranges, never bridge missin
     view = await unpack(edits[1]);
     assert.match(display(view), /2 daily observations.*Current 7D.*8 GN.*7D change.*7.00%.*Range high.*11 GN.*Range low.*7 GN/s);
     // Dec 11 lies between observed points. Only grid/background may occupy this column.
-    for (let y = 54; y < 304; y++) assert.notEqual(view.pixels[y * 841 + 663 + 1], 3);
+    for (let y = 86; y < 504; y++) assert.notEqual(view.pixels[y * 1281 + 994 + 1], 3);
     for (const [i, label, count] of [[1,"1D",1],[2,"30D",3],[3,"ALL",4]]) {
         const {reply} = await action(buttonId(view, label), {messageId: String(300000000000000001n + BigInt(i))});
         assert.deepEqual(reply, {type: 6});
@@ -859,5 +859,41 @@ test("inconsistent published v2 values fail before any private market rendering"
         const {reply} = await action("ncme:calculator", {flags: 0});
         assert.match(display(reply), /temporarily unavailable/);
         assert.equal(reply.data.flags, 64);
+    }
+});
+
+test("first and last keep independent filters and fit the five legacy action rows", async () => {
+    fixture();
+    const start = await (await click("ncme:items", alice)).json();
+    const last = await press(await press(start, "7D"), "Last");
+    limits(last);
+    assert.match(display(last), /7D.*Page 3\/3.*Showing 21–23/s);
+    assert.ok(last.data.components[2].components.at(-1).disabled);
+    const first = await press(last, "First");
+    assert.match(display(first), /7D.*Page 1\/3.*Showing 1–10/s);
+    assert.ok(first.data.components[2].components[1].disabled);
+    const filtered = await (await submit(await press(first, "Search"), "item 0")).json();
+    limits(filtered);
+    assert.match(display(filtered), /Page 1\/1/);
+    const menu = await press(filtered, "Main Menu");
+    assert.match(display(menu), /Market intelligence, not market decisions/);
+    assert.equal(menu.data.embeds[0].fields.length, 4);
+    assert.deepEqual(menu.data.attachments, []);
+});
+
+test("simultaneous private directory updates keep distinct page and period", async () => {
+    fixture();
+    const [a, b] = await Promise.all([alice, bob].map(async user =>
+        (await click("ncme:items", user)).json()));
+    const [end, day] = await Promise.all([
+        click(buttonId(a, "Last"), alice, privateMessage(alice)),
+        click(buttonId(b, "1D"), bob, privateMessage(bob))
+    ]);
+    const results = await Promise.all([end.json(), day.json()]);
+    assert.match(display(results[0]), /30D.*Page 3\/3/);
+    assert.match(display(results[1]), /1D.*Page 1\/3/);
+    for (const result of results) {
+        assert.equal(result.type, 7);
+        limits(result);
     }
 });

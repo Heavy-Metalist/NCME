@@ -86,6 +86,32 @@ class PublicationSecurity(unittest.TestCase):
         with self.assertRaises(InvalidMarket):
             stage(self.root)
 
+    def test_reviewed_logo_required_without_extra_uploads_or_links(self):
+        self.prepare()
+        logo = self.root / "assets/ncme-logo.png"
+        original = logo.read_bytes()
+        self.assertTrue(original.startswith(bytes.fromhex("89504e470d0a1a0a")))
+        html = (self.root / "index.html").read_text()
+        self.assertIn('href="assets/ncme-logo.png"', html)
+        self.assertIn('src="assets/ncme-logo.png"', html)
+        stage(self.root)
+        staged = self.site / "assets"
+        self.assertEqual({file.name for file in staged.iterdir()}, {
+            "items.js", "items.svg", "chart-4.4.9.js", "chart-LICENSE.md", "ncme-logo.png"
+        })
+        self.assertEqual((staged / logo.name).read_bytes(), original)
+        extra = logo.with_name("original-upload.jpg")
+        extra.write_bytes(original)
+        with self.assertRaises(InvalidMarket):
+            stage(self.root)
+        extra.unlink()
+        logo.unlink()
+        with self.assertRaises(InvalidMarket):
+            stage(self.root)
+        logo.symlink_to(ROOT / "assets/ncme-logo.png")
+        with self.assertRaises(InvalidMarket):
+            stage(self.root)
+
     def test_staging_never_follows_existing_links(self):
         self.prepare()
         self.site.symlink_to(self.root / "assets", target_is_directory=True)
