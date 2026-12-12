@@ -1109,6 +1109,7 @@ function initializeApp() {
     initializeTabs();
     initializeMarketSearch();
     initializeMarketPeriods();
+    initializeMarketSorting();
     initializePriceHistory();
     initializeTradeCalculator();
 
