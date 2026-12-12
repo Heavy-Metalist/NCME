@@ -30,15 +30,29 @@ async function run() {
     }));
     const byId = make => Object.fromEntries(items.map(item => [item.id, make()]));
     const data = {
+        version: 2, valuation_days: 30, currency: "GN", reference_quantity: 64,
         generated: Date.UTC(2026, 11, 12), items, summary: {registered_items: 5},
         history: byId(() => [{date: "2026-12-12", price: 64, volume: 5}]),
         trends: {most_traded: items, top_gainers: [], top_losers: [], rising_demand: []},
         period_valuations: Object.fromEntries(["1", "7", "30"].map(key =>
-            [key, byId(() => ({stack_price: 64, price_change: 0}))]))
+            [key, byId(() => ({unit_price: 1, stack_price: 64, price_change: 0}))]))
+    };
+    let now = data.generated + 3600000;
+    Date.now = () => now;
+    Object.defineProperty(document, "hidden", {value: false, writable: true});
+    let scheduled;
+    const timeout = window.setTimeout;
+    window.setTimeout = (fn, delay) => {
+        if (delay === 300000) { scheduled = fn; return 0; }
+        return timeout(fn, delay);
     };
     let requests = 0;
     let respond = () => Response.json(data);
-    window.fetch = async () => { requests++; return respond(); };
+    window.fetch = async (url, options) => {
+        check(options.cache === "no-store", "Bypass browser cache");
+        requests++;
+        return respond();
+    };
     const script = document.createElement("script");
     script.src = "app.js";
     await new Promise((resolve, reject) => {
@@ -49,10 +63,18 @@ async function run() {
     initializeApp();
     await Promise.all([loadMarketData(), loadMarketData()]);
     const find = selector => document.querySelector(selector);
-    const connected = () => find("#market-status").textContent === "Market data connected";
+    const connected = () => find("#market-status").textContent.match(/connected|no change|corrected|received/);
     check(requests === 1 && connected(), "Single in-flight request without Chart.js");
     check(!find(".chart-container p").hidden, "Missing library has an independent fallback");
 
+    check(find("#last-updated").textContent.includes("1 h 0 min ago")
+        && find("#next-check").textContent.includes("Next website check"), "Freshness labels");
+    check(state.marketPeriod === "30" && state.panels.every(p => p.range === "30")
+        && find("#calculator-period").value === "30", "30D defaults");
+    check(denominations(4.005697333) === "4 GN 1 GC" && denominations(81) === "1 GB"
+        && denominations(9) === "1 GI" && denominations(null) === "N/A"
+        && denominations(1/9) === "1 GC" && denominations(1/9 + Number.EPSILON) === "2 GC",
+        "Coin boundaries and zero denomination omission");
     let created = 0, destroyed = 0, updates = 0;
     window.Chart = class {
         constructor(canvas, config) {
@@ -69,37 +91,88 @@ async function run() {
     const chart = first.chart;
     const row = find("#market-table-body tr");
     const trend = find(".trend-row");
-    await loadMarketData();
+    now += 300000;
+    scheduled();
+    check(find("#market-status").textContent.includes("Checking"), "Checking state");
+    await pendingRefresh;
+    check(requests === 2 && find("#market-status").textContent.includes("no change"), "Automatic poll");
     check(row === find("#market-table-body tr") && trend === find(".trend-row"),
         "Unchanged snapshot preserves DOM nodes");
     check(first.chart === chart && updates === 0 && created === 4, "No chart work on identical data");
 
-    first.root.querySelector('[data-range="30"]').click();
+    first.root.querySelector('[data-range="7"]').click();
     selectCommodity(first, "coal");
+    find('[data-tab="items"]').click();
     find('[data-sort="stack_price"]').click();
     find('.market-period-filters [data-period="30"]').click();
     const search = find("#item-search");
     search.value = "co";
     search.dispatchEvent(new Event("input"));
+    const calculator = find("#calculator-item");
+    const quantity = find("#calculator-quantity");
+    const period = find("#calculator-period");
+    calculator.value = "coal";
+    quantity.value = "65";
+    period.value = "7";
+    period.dispatchEvent(new Event("change"));
+    check(find("#calculator-total").textContent === "65 GN", "Calculator uses selected quantity");
+    data.period_valuations["7"].coal = {unit_price: 1/18, stack_price: 64/18, price_change: 2};
     data.history.coal[0].price = 40;
     data.history.coal[0].volume = 99;
-    data.period_valuations["30"].coal.stack_price = 40;
+    data.period_valuations["30"].coal = {unit_price: 40/64, stack_price: 40, price_change: 0};
+    data.period_valuations["1"].coal = {unit_price: null, stack_price: null, price_change: null};
     await loadMarketData();
     check(first.chart === chart && chart.data.datasets[0].data[0] === 40 && updates === 1,
         "Same-timestamp correction updates only the affected chart in place");
     check(chart.options.plugins.tooltip.callbacks.afterBody([{dataIndex: 0}]).includes("Volume: 99"),
         "Tooltip reads the latest records");
-    check(first.range === "30" && first.itemId === "coal" && state.marketPeriod === "30"
+    check(first.range === "7" && first.itemId === "coal" && state.marketPeriod === "30"
         && state.sortColumn === "stack_price" && !state.sortAscending && search.value === "co"
-        && find("#market-table-body").rows.length === 1 && find(".market-price").textContent.includes("40"),
+        && find("#market-table-body").rows.length === 1 && find(".market-price").textContent === "4 GI 4 GN",
         "Refresh preserves filters, range, sorting and selection");
 
+    check(find("#calculator-payment").textContent.includes("3 Gold Nuggets + 6 Gold Coins"),
+        "Calculator multiplies before coin ceiling");
+    period.value = "1";
+    period.dispatchEvent(new Event("change"));
+    check(find("#calculator-total").textContent === "N/A", "No listing fallback");
+    period.value = "7";
+    period.dispatchEvent(new Event("change"));
+    const sorted = sortMarketItems(items.slice(0, 3), {
+        iron: {stack_price: 4.001}, apple: {stack_price: 4.002}, clay: {stack_price: null}
+    });
+    check(sorted.map(i => i.id).join() === "apple,iron,clay", "Unrounded sort and missing last");
+    document.hidden = true;
+    now += 301000;
+    const before = requests;
+    scheduled();
+    check(requests === before, "No hidden tab requests");
+    data.generated += 60000;
+    data.items[0].transactions_7d++;
+    document.hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pageshow"));
+    await pendingRefresh;
+    check(requests === before + 1 && find("#market-status").textContent.includes("New snapshot"),
+        "Overdue visibility and reopen share one refresh");
+    check(find("#items").classList.contains("active") && period.value === "7"
+        && calculator.value === "coal" && quantity.value === "65" && updates === 1,
+        "Tab and calculator inputs survive changed item data");
+    now += 60000;
+    window.dispatchEvent(new Event("pageshow"));
+    check(requests === before + 1, "Short absence skips unnecessary refresh");
+    now += 300000;
+    window.dispatchEvent(new Event("pageshow"));
+    await pendingRefresh;
+    check(requests === before + 2, "Overdue restored page refreshes immediately");
     const good = state.marketData;
     for (const failure of [
         () => { throw new Error("offline"); },
         () => new Response("", {status: 503}),
         () => new Response("{"),
         () => Response.json({...data, history: {}}),
+        () => Response.json({...data, version: 1}),
+        () => Response.json({...data, items: items.slice(0, 1)}),
         () => Response.json({...data, generated: data.generated - 1})
     ]) {
         respond = failure;

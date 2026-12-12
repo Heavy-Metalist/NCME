@@ -131,9 +131,9 @@ def validate_market(data, now_ms, previous=None):
                 "Invalid trade record")
         # Retain positional indices used by the valuation functions.
         safe_trades.append((row[0], ids[row[1]], None, row[3], row[4], row[5]))
-        if row[3] == "s" and row[0] >= end - 7 * 86400:
+        if row[0] // 86400 >= end // 86400 - 6:
             recent_sales += 1
-    require(recent_sales > 0, "No recent sell activity")
+    require(recent_sales > 0, "No recent trade activity")
 
     for row in days:
         require(type(row) is list and len(row) == 9 and valid_reference(row)
@@ -147,7 +147,7 @@ def validate_market(data, now_ms, previous=None):
 
     print(f"Items: {len(items)}, trades: {len(trades)}, "
           f"historical rows: {len(days)}, seven-day sales: {recent_sales}")
-    return {"generated": generated, "items": names, "trades": safe_trades}
+    return {"generated": generated, "since_day": start_seconds // 86400, "items": names, "trades": safe_trades}
 
 
 def check_previous(previous, generated, items, trades, sales):
