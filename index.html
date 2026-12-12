@@ -7,25 +7,27 @@
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
+    <link rel="icon" type="image/png" href="assets/ncme-logo.png">
     <title>NCME | New Constance Market Exchange</title>
 
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=5">
     <script id="chart-library" src="assets/chart-4.4.9.js" integrity="sha384-4W8gMhOYqk0FPg9sAMkb3g/P2fXtzbUyDUUgMlA1EEig8z/U/13EYUjErc1H382b" async></script>
     <script src="assets/items.js" defer></script>
-    <script src="app.js?v=4" defer></script>
+    <script src="app.js?v=5" defer></script>
 </head>
 
 <body>
 
     <header>
         <div class="branding">
+            <span class="mark"><img src="assets/ncme-logo.png" alt=""></span>
             <h1>NCME</h1>
             <p>New Constance Market Exchange</p>
         </div>
 
         <nav class="navigation" aria-label="Market">
             <button class="tab active" data-tab="history">Price History</button>
-            <button class="tab" data-tab="items">All Items</button>
+            <button class="tab" data-tab="items">All Commodities</button>
             <button class="tab" data-tab="trending">Trending</button>
         </nav>
 
@@ -40,22 +42,26 @@
         <section id="history" class="tab-content active" aria-label="Price History">
             <div class="market-stats">
                 <div class="stat-card">
-                    <h3>Market Items</h3>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5-9 5z M3 7v10l9 5 9-5V7 M12 12v10"/></svg>
+                    <h3>Commodities</h3>
                     <p id="total-items">--</p>
                 </div>
 
                 <div class="stat-card">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h17l-5-5 M21 16H4l5 5"/></svg>
                     <h3>Transactions · 7D</h3>
                     <p id="total-trades">--</p>
                 </div>
 
                 <div class="stat-card">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20v-6h3v6z M11 20V9h3v11z M18 20V3h3v17z"/></svg>
                     <h3>Trading Volume · 7D</h3>
                     <p id="total-volume">--</p>
                 </div>
 
                 <div class="stat-card">
-                    <h3>Market Turnover · 7D</h3>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a9 4 0 1 0 18 0a9 4 0 1 0-18 0v12a9 4 0 1 0 18 0V6 M3 12a9 4 0 1 0 18 0"/></svg>
+                    <h3>Turnover · 7D</h3>
                     <p id="total-turnover">--</p>
                 </div>
             </div>
@@ -78,6 +84,7 @@
                     </div>
                     <div class="quote">
                         <strong>--</strong>
+                        <span class="quote-detail"></span>
                         <span class="change"></span>
                     </div>
                     <div class="chart-container">
@@ -121,7 +128,7 @@
             </p>
 
             <input type="search" id="item-search"
-                   placeholder="Search commodities...">
+                   aria-label="Search commodities" placeholder="Search commodities…">
 
 
 
@@ -201,7 +208,7 @@
         aria-expanded="false"
         aria-controls="calculator-content">
 
-        <span>Trade Calculator</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20H5z M8 6h8v3H8z M8 13h1m2 0h2m2 0h1 M8 17h1m2 0h2m2 0h1"/></svg><span>Trade Calculator</span>
         <span id="calculator-arrow">▲</span>
 
     </button>
@@ -214,7 +221,8 @@
             Estimate the market value of your commodities.
         </p>
 
-        <label for="calculator-side">I want to</label>
+        <div class="order-settings">
+        <label for="calculator-side">Direction</label>
         <select id="calculator-side">
             <option value="buy">Buy</option>
             <option value="sell">Sell</option>
@@ -227,6 +235,7 @@
             <option value="90">90D</option>
             <option value="all">All time</option>
         </select>
+        </div>
         <label for="calculator-item">
             Commodity
         </label>
@@ -313,7 +322,7 @@
 
     <footer>
         <p>NCME | New Constance Market Exchange</p>
-        <p>Market intelligence for the citizens of New Constance.</p>
+        <p>Market intelligence, not market decisions.</p>
         <p>Data provided by Settlers Market. Daily prices use completed-trade VWAP.</p>
         <p>GB · Gold Block &nbsp; GI · Gold Ingot &nbsp; GN · Gold Nugget &nbsp; GC · Gold Coin</p>
         <p>Payable estimates round up to a whole coin.</p>

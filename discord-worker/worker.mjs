@@ -61,13 +61,15 @@ function browserRows({ period, sort, page, query, side }, pages, options = check
         ([key, label]) => control(id(prefix + key), label, key === selected)
     ));
     const paging = [
+        control(id("first"), "First", false, page === 1),
         control(id("prev"), "Previous", false, page === 1),
         control(id("next"), "Next", false, page >= pages),
-        control(id("search"), "Search")
+        control(id("last"), "Last", false, page >= pages)
     ];
-    if (query) paging.push(control(id("clear"), "Clear Search"));
-    return [choices(options, "period", period), choices(sorts, "sort", sort), row(paging),
-        choices(sides, "side", side)];
+    const direction = choices(sides, "side", side);
+    direction.components.push(control(id("search"), "Search"));
+    if (query) direction.components.push(control(id("clear"), "Clear Search"));
+    return [choices(options, "period", period), choices(sorts, "sort", sort), row(paging), direction];
 }
 
 function searchModal(view) {
@@ -109,11 +111,14 @@ function changeView(id) {
     const [, action, period, side = "buy", sort, page, query] = match;
     const view = { period, side, sort, page: Number(page), query };
     if (action === "search") return searchModal(view);
-    if (action === "prev" || action === "next") {
+    // Resolve the end against the freshly fetched, filtered catalogue.
+    if (action === "last") view.last = true;
+    else if (action === "prev" || action === "next") {
         view.page += action === "prev" ? -1 : 1;
         if (view.page < 1 || view.page > 999999) return reject(400);
     } else {
         view.page = 1;
+        if (action === "first") return browse(view, true);
         if (action === "clear") view.query = "";
         else if (action === "sidebuy" || action === "sidesell") view.side = action.slice(4);
         else if (action.startsWith("period") && Object.hasOwn(checkerPeriods, action.slice(6))) view.period = action.slice(6);
@@ -149,6 +154,13 @@ function checkerQuote(market, id, period, side) {
     return { unit_price: null, stack_price: null, price_change: null, source };
 }
 
+// Unicode hints for exact catalogue matches, never external image requests.
+const symbols = new Map([
+    ["apple", "🍎"], ["bread", "🍞"], ["carrot", "🥕"], ["potato", "🥔"],
+    ["wheat", "🌾"], ["diamond", "💎"], ["oak_log", "🪵"], ["egg", "🥚"],
+    ["book", "📕"], ["pumpkin", "🎃"], ["bone", "🦴"], ["honey_bottle", "🍯"]
+].map(([key, symbol]) => ["minecraft:" + key, symbol + " "]));
+
 function commodityList(market, view) {
     const values = market.period_valuations?.[view.period];
     if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error();
@@ -157,7 +169,7 @@ function commodityList(market, view) {
         const value = checkerQuote(market, item?.id, view.period, view.side);
         const price = positive(value?.stack_price) ? value.stack_price : null;
         const change = price !== null && Number.isFinite(value?.price_change) ? value.price_change : null;
-        return { name, price, change, source: value.source };
+        return { name, price, change, source: value.source, symbol: symbols.get(item.id) ?? "" };
     }).filter(item => item.name.toLowerCase().includes(view.query));
 
     entries.sort((a, b) => {
@@ -169,13 +181,14 @@ function commodityList(market, view) {
     });
 
     const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
-    const page = Math.max(1, Math.min(view.page, pages));
+    const page = view.last ? pages : Math.max(1, Math.min(view.page, pages));
     const start = (page - 1) * PAGE_SIZE;
-    const fields = entries.slice(start, start + PAGE_SIZE).map(({ name, price, change, source }) =>
-        field(name, `**${denominations(price)}**  ·  ${percent(change)}  ·  ${source}`, false));
+    const fields = entries.slice(start, start + PAGE_SIZE).map(({ name, price, change, source, symbol }, i) =>
+        field(`\`${String(start + i + 1).padStart(2, "0")}\`  ${symbol}${name}`,
+            `**${denominations(price)}**  ·  ${percent(change)}  ·  ${source}`, false));
     const embed = card("All Commodities  /  " + checkerPeriods[view.period] + "  ·  " + sides[view.side],
-        `Page ${page}/${pages}  ·  ${entries.length} results  ·  ${sorts[view.sort]}\n` +
-        (fields.length ? "Valuation per 64 items  ·  Price change" : "No matching commodities."), fields, market);
+        `**Page ${page}/${pages}**  ·  ${entries.length} results  ·  ${sorts[view.sort]}\n` +
+        (fields.length ? `Showing ${start + 1}–${start + fields.length}  ·  Per 64 items  ·  Price change` : "No matching commodities."), fields, market);
     return { embed, rows: browserRows({ ...view, page }, pages, market.listing_averages ? checkerPeriods : periods) };
 }
 
@@ -222,20 +235,21 @@ const safeName = item => typeof item?.name === "string" && /^[A-Za-z0-9 '(),-]{1
 
 function card(title, description, fields = [], market) {
     const embed = { color: 0xd9b76e, title, description, fields,
-        author: { name: "NCME  /  New Constance Market Exchange" } };
+        author: { name: "NCME   •   New Constance Market Exchange" } };
     if (Number.isSafeInteger(market?.generated) && market.generated > 0 && market.generated < 1e13) {
         embed.timestamp = new Date(market.generated).toISOString();
         embed.footer = { text: market.version === 2
             ? (market.listing_averages ? "Source snapshot" : "VWAP · Source snapshot")
             : "Legacy median · Source snapshot" };
-        embed.description += "\nUpdated <t:" + Math.floor(market.generated / 1000) + ":R>";
+        embed.description += "\n-# Updated <t:" + Math.floor(market.generated / 1000) + ":R>";
     }
     return embed;
 }
 
 async function trending(category, update) {
-    const rows = [row(Object.entries(categories).map(([key, label]) =>
-        control("ncme:trend:" + key, label, key === category)))];
+    const tabs = Object.entries(categories).map(([key, label]) =>
+        control("ncme:trend:" + key, label, key === category));
+    const rows = [row(tabs.slice(0, 2)), row(tabs.slice(2))];
     try {
         const market = await fetchMarket();
         const entries = market.trends?.[category];
@@ -245,10 +259,10 @@ async function trending(category, update) {
                 ? (Number.isSafeInteger(item.transactions_7d) ? prices.format(item.transactions_7d) + " trades" : "N/A")
                 : category === "rising_demand" ? percent(item.volume_change_7d) + " volume"
                     : percent(item.price_change_7d) + " price";
-            return field(`${index + 1}.  ${safeName(item)}`, `**${metric}**  ·  ${denominations(item.stack_price)} / 64`, false);
+            return field(`${index < 3 ? ["🥇", "🥈", "🥉"][index] + " " : ""}${index + 1}.  ${safeName(item)}`, `**${metric}**  ·  ${denominations(item.stack_price)} / 64`, false);
         });
         return sessionReply(card("Trending  /  " + categories[category],
-            fields.length ? "7D  ·  Completed sales compared with the previous seven days." : "No qualifying commodities this week.",
+            fields.length ? "**7D**  ·  Completed sales compared with the previous seven days." : "No qualifying commodities this week.",
             fields, market), TREND, update, rows);
     } catch {
         return sessionReply(unavailable, TREND, update, rows);
@@ -333,11 +347,11 @@ function calculate(item, setting, market, update) {
         field("Quantity", prices.format(quantity)),
         field("Estimated total", valid && safe ? gn(total) : "N/A")
     ];
-    let note = safeName(item) + "  ·  " + sides[side] + "  ·  " + quote.source;
+    let note = `${symbols.get(item.id) ?? ""}**${safeName(item)}**\n${sides[side]}  ·  ${checkerPeriods[period]}  ·  ${quote.source}`;
     if (!valid) note += "  ·  No recent trades";
     else if (!safe) note += "  ·  Trade exceeds calculation limits";
     else {
-        fields.push(field("Gold payment  ·  rounded up to a coin", denominations(total, true), false));
+        fields.push(field("🪙  Gold payment  ·  rounded up to a coin", denominations(total, true), false));
         fields.push(field("If paying only in nuggets", gn(Math.ceil(paymentCoins(total) / 9)), false));
     }
     return sessionReply(card("Trade Calculator", note, fields, market), CALC, update, rows);
@@ -363,7 +377,7 @@ function historyView(item, range, market) {
         control(`ncme:range:${key}:${r}`, label, r === range))), row([searchButton("h", range)])];
     const period = range === "all" ? "30" : range;
     const quote = market.period_valuations?.[period]?.[item.id];
-    const fields = [field("Current " + periods[period] + " / 64", detail(quote?.stack_price))];
+    const fields = [field("Current " + periods[period] + " / 64", detail(quote?.stack_price), false)];
     if (range !== "all") {
         const change = market.period_valuations?.[range]?.[item.id]?.price_change;
         fields.push(field(ranges[range] + " change", percent(change)));
@@ -377,7 +391,7 @@ function historyView(item, range, market) {
     const note = points.length
         ? `${points.length} daily observation${points.length === 1 ? "" : "s"}  ·  Completed sales  ·  GN per 64  ·  UTC`
         : "No trades in this range.";
-    const embed = card("Price History  /  " + ranges[range], `**${safeName(item)}**\n${note}`, fields, market);
+    const embed = card("Price History  /  " + ranges[range], `${symbols.get(item.id) ?? ""}**${safeName(item)}**\n${note}`, fields, market);
     return { embed, rows, points, first, last };
 }
 
@@ -516,7 +530,12 @@ function handleInteraction(interaction, ctx) {
         }
         if (interaction.type === 5 || data.component_type === 3) return toolAction(interaction, ctx);
         if (data.custom_id === MENU) return sessionReply(card("Welcome to NCME",
-            "Review daily prices, browse commodities, compare market activity or calculate a payment."), null, true);
+            "*Market intelligence, not market decisions.*\nChoose a tool for your private session.", [
+                field("Price History", "Explore daily prices and trading ranges."),
+                field("All Commodities", "Search and compare Buy and Sell quotes."),
+                field("Trending", "Review weekly activity and price changes.", false),
+                field("Trade Calculator", "Estimate payment for a custom quantity.", false)
+            ]), null, true);
         if (data.custom_id.startsWith("ncme:list:")) return changeView(data.custom_id);
         if (!data.custom_id.startsWith("ncme:session:")) return toolAction(interaction, ctx);
     } else if (interaction.type !== 3 || data.component_type !== 2) {
@@ -786,8 +805,8 @@ function pngChunk(type, bytes) {
 }
 
 async function chartPNG(points, first, last) {
-    const width = 840, height = 368;
-    const left = 144, right = 766, top = 54, bottom = 304;
+    const width = 1280, height = 600;
+    const left = 214, right = 1150, top = 86, bottom = 504;
     const pixels = new Uint8Array((width + 1) * height);
     function rect(x, y, w, h, color) {
         x = Math.round(x);
@@ -820,23 +839,28 @@ async function chartPNG(points, first, last) {
     high += pad;
     const x = day => last === first ? (left + right) / 2 : left + (day - first) / (last - first) * (right - left);
     const y = price => bottom - (price - low) / (high - low) * (bottom - top);
-    text("GN / 64", left, 14, 0, 3, 3);
-    text("DATE UTC", right, 14, 1, 2, 3);
+    text("GN / 64", left, 22, 0, 3, 4);
+    text("DATE UTC", right, 22, 1, 2, 4);
+    // Display precision follows tick spacing. Keep the plot coordinates unrounded.
+    const spacing = (high - low) / 4;
+    const decimals = Math.max(0, 1 - Math.floor(Math.log10(spacing)));
     for (let i = 0; i <= 4; i++) {
-        const value = low + (high - low) * i / 4;
-        const label = String(Number(value.toPrecision(6)));
-        text(label.length > 10 ? value.toExponential(3) : label, left - 12, y(value) - 9, 1, 2, label.length > 7 ? 2 : 3);
-        rect(left, y(value), right - left, 1, 1);
+        const value = low + spacing * i;
+        const compact = decimals <= 6 ? value.toFixed(decimals) : String(Number(value.toPrecision(6)));
+        const label = compact.length > 10 ? value.toExponential(3) : compact;
+        const size = label.length > 8 ? 3 : 4;
+        text(label, left - 18, y(value) - 3 * size, 1, 2, size);
+        rect(left, y(value), right - left, 2, 1);
     }
     const sameYear = new Date(first * DAY).getUTCFullYear() === new Date(last * DAY).getUTCFullYear();
     // Round ticks to real dates, keeping at least one full label between centers.
     let intervals = Math.min(4, last - first);
-    while (intervals > 1 && x(first + Math.floor((last - first) / intervals)) - left < 135) intervals--;
+    while (intervals > 1 && x(first + Math.floor((last - first) / intervals)) - left < (sameYear ? 165 : 210)) intervals--;
     for (let i = 0; i <= intervals; i++) {
         const day = first + Math.round((last - first) * i / (intervals || 1));
-        rect(x(day), top, 1, bottom - top, 1);
+        for (let line = top; line < bottom; line += 14) rect(x(day), line, 2, 7, 1);
         const date = new Date(day * DAY).toISOString().slice(0, 10);
-        text(sameYear ? date.slice(5) : date, x(day), bottom + 22, 0.5, 2, sameYear ? 3 : 2);
+        text(sameYear ? date.slice(5) : date, x(day), bottom + 32, 0.5, 2, sameYear ? 4 : 3);
     }
     // A missing UTC day breaks the line. A single observed day is a single point.
     let prev;
@@ -846,10 +870,10 @@ async function chartPNG(points, first, last) {
             const dx = px - prev.x, dy = py - prev.y;
             const steps = Math.ceil(Math.max(dx, Math.abs(dy)));
             for (let k = 0; k < steps; k++) {
-                rect(prev.x + dx * k / steps - 2, prev.y + dy * k / steps - 2, 4, 4, 3);
+                rect(prev.x + dx * k / steps - 3, prev.y + dy * k / steps - 3, 6, 6, 3);
             }
         }
-        const radius = points.length > 40 ? 2 : 5;
+        const radius = points.length > 40 ? 3 : 7;
         for (let offset = -radius; offset <= radius; offset++) {
             const half = Math.round(Math.sqrt(radius ** 2 - offset ** 2));
             rect(px - half, py + offset, 2 * half + 1, 1, 3);
@@ -857,9 +881,17 @@ async function chartPNG(points, first, last) {
         prev = { x: px, y: py, day: point.day };
     }
 
+    // Highlight the last observed trade day, even when the range ends with gaps.
+    for (const [radius, color] of [[11, 3], [6, 0]]) {
+        for (let dy = -radius; dy <= radius; dy++) {
+            const dx = Math.round(Math.sqrt(radius ** 2 - dy ** 2));
+            rect(prev.x - dx, prev.y + dy, 2 * dx + 1, 1, color);
+        }
+    }
+
     const compressed = new Blob([pixels]).stream().pipeThrough(new CompressionStream("deflate"));
     const bytes = new Uint8Array(await new Response(compressed).arrayBuffer());
-    const palette = Uint8Array.of(17,23,32, 52,65,81, 188,203,222, 217,183,110);
+    const palette = Uint8Array.of(17,23,32, 48,63,81, 229,231,235, 217,183,110);
     return new Blob([
         Uint8Array.of(137,80,78,71,13,10,26,10),
         ...pngChunk("IHDR", Uint8Array.of(...uint32(width), ...uint32(height), 8,3,0,0,0)),

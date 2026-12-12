@@ -573,8 +573,9 @@ function renderPriceChart(panel) {
     price.textContent = stack == null ? "N/A" : denominations(stack, true);
     price.title = stack == null ? "" : formatNumber(stack, 6) + " GN / 64";
     const delta = quote?.price_change;
-    change.textContent = (stack == null ? "" : formatNumber(stack, 4) + " GN / 64 · ")
-        + period + "D sales · " + formatPriceChange(delta);
+    root.querySelector(".quote-detail").textContent = (stack == null ? "" : formatNumber(stack, 4) + " GN / 64 · ")
+        + period + "D sales";
+    change.textContent = formatPriceChange(delta);
     change.className = "change " + (delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
 
     let records = state.marketData.history?.[itemId] ?? [];
@@ -647,6 +648,8 @@ function releaseChart(panel, canvas) {
     panel.signature = null;
 }
 
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
 function chartOptions(panel, labels, prices, radius) {
     return {
         type: "line",
@@ -665,11 +668,11 @@ function chartOptions(panel, labels, prices, radius) {
 
                 backgroundColor: "rgba(217,183,110,0.08)",
 
-                borderWidth: 2,
+                borderWidth: 2.25,
 
                 pointRadius: radius,
 
-                pointHoverRadius: 6,
+                pointHoverRadius: 5,
 
                 pointBackgroundColor: "#d9b76e",
 
@@ -699,6 +702,10 @@ function chartOptions(panel, labels, prices, radius) {
                 },
 
                 tooltip: {
+                    padding: 12,
+                    displayColors: false,
+                    bodySpacing: 4,
+                    titleMarginBottom: 8,
 
                     backgroundColor: "#19222e",
 
@@ -712,6 +719,7 @@ function chartOptions(panel, labels, prices, radius) {
 
                     callbacks: {
 
+                        label: context => formatNumber(context.parsed.y, 6) + " GN / 64",
                         afterBody: function(context) {
 
                             const record =
@@ -734,27 +742,30 @@ function chartOptions(panel, labels, prices, radius) {
                 x: {
 
                     ticks: {
-                        color: "#94a3b8",
-                        maxTicksLimit: 6,
+                        color: "#afbed0",
+                        padding: 6,
+                        maxTicksLimit: 5,
                         maxRotation: 0,
                         callback(value) {
-                            return this.getLabelForValue(value).slice(5);
+                            const date = this.getLabelForValue(value);
+                            return date.slice(8) + " " + MONTHS[Number(date.slice(5, 7)) - 1];
                         }
                     },
 
                     grid: {
-                        color: "#25303d"
+                        color: "#304052"
                     }
                 },
 
                 y: {
 
                     ticks: {
-                        color: "#94a3b8",
+                        color: "#afbed0",
+                        padding: 6,
                         maxTicksLimit: 5
                     },
                     grid: {
-                        color: "#25303d"
+                        color: "#304052"
                     }
                 }
             }
@@ -774,7 +785,7 @@ function showMatches(panel) {
     const results = panel.root.querySelector(".results");
     const buttons = matchingItems(query).map(item => {
         const button = document.createElement("button");
-        button.textContent = item.name;
+        button.append(createCommodityIcon(item.id), item.name);
         button.title = item.id;
         button.dataset.itemId = item.id;
         return button;
@@ -805,7 +816,8 @@ function initializePriceHistory() {
             if (picker.open) search.focus();
         });
         picker.querySelector(".results").addEventListener("click", event => {
-            if (event.target.matches("button")) selectCommodity(panel, event.target.dataset.itemId);
+            const choice = event.target.closest("button");
+            if (choice) selectCommodity(panel, choice.dataset.itemId);
         });
         search.addEventListener("input", () => showMatches(panel));
         picker.addEventListener("keydown", event => {
@@ -1032,7 +1044,7 @@ function updateTradeCalculator() {
     const remainder = quantity % 64;
 
     stacksDisplay.textContent =
-        `${formatNumber(stacks, 0)} stacks of 64` +
+        `${formatNumber(stacks, 0)} ${stacks === 1 ? "stack" : "stacks"} of 64` +
         (remainder > 0 ? ` + ${remainder} items` : "");
 
     if (!item || item.unit_price === null) {
@@ -1202,7 +1214,12 @@ function makeCommodityClickable(element, item, rank) {
 
     const label = document.createElement("span");
     label.className = "commodity-label";
-    if (rank) label.append(`${rank}. `);
+    if (rank) {
+        const number = document.createElement("span");
+        number.className = "rank";
+        number.textContent = String(rank).padStart(2, "0");
+        label.append(number);
+    }
     label.append(createCommodityIcon(item.id), item.name);
     element.append(label);
 

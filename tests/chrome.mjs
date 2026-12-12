@@ -36,7 +36,7 @@ try {
                 {width, height: 800, deviceScaleFactor: 1, mobile: false}, sessionId);
             await send("Page.navigate", {url: origin + "/" + page}, sessionId);
             const expression = page === "index.html"
-                ? "typeof Chart === 'function' && Chart.version === '4.4.9' && state.panels.length === 4 && state.panels[0].chart instanceof Chart && document.documentElement.scrollWidth <= innerWidth"
+                ? "typeof Chart === 'function' && Chart.version === '4.4.9' && state.panels.length === 4 && state.panels[0].chart instanceof Chart && document.querySelector('.mark img').naturalWidth > 0 && document.querySelectorAll('.history-panel').length === 4 && document.documentElement.scrollWidth <= innerWidth"
                 : "document.querySelector('#result')?.textContent === 'PASS'";
             let passed = false;
             for (let n = 0; n < 100; n++) {

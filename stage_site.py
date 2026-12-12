@@ -8,7 +8,7 @@ from market_input import (MAX_MARKET_BYTES, PUBLIC_BASES, PUBLIC_ITEMS, InvalidM
                           read_json, require, utc_date)
 
 
-ASSETS = {"items.js", "items.svg", "chart-4.4.9.js", "chart-LICENSE.md"}
+ASSETS = {"ncme-logo.png", "items.js", "items.svg", "chart-4.4.9.js", "chart-LICENSE.md"}
 ROOT_FILES = {"app.js", "index.html", "style.css"}
 ITEM_FIELDS = {"id", "name", "reference_quantity", "unit_price", "stack_price",
                "transactions_7d", "volume_7d", "turnover_7d", "price_change_7d",

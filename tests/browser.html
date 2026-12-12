@@ -90,6 +90,12 @@ async function run() {
     check(created === 4, "Late chart library loads all panels");
     const first = state.panels[0];
     const chart = first.chart;
+    check(state.panels.every(panel => panel.root.querySelector(".quote-detail").textContent.includes("30D sales")),
+        "Every quote identifies its completed-sales period");
+    check(chart.options.scales.x.ticks.callback.call({getLabelForValue: () => "2026-12-07"}, 0) === "07 Dec",
+        "Readable UTC date labels");
+    check(chart.options.plugins.tooltip.callbacks.label({parsed: {y: 8}}).includes("GN / 64"),
+        "Tooltip units");
     const row = find("#market-table-body tr");
     const trend = find(".trend-row");
     now += 300000;
@@ -102,7 +108,11 @@ async function run() {
     check(first.chart === chart && updates === 0 && created === 4, "No chart work on identical data");
 
     first.root.querySelector('[data-range="7"]').click();
-    selectCommodity(first, "coal");
+    first.search.value = "coal";
+    first.search.dispatchEvent(new Event("input"));
+    first.root.querySelector(".results button svg").dispatchEvent(new MouseEvent("click", {bubbles: true}));
+    check(first.root.querySelector("summary").dataset.id === "coal"
+        && state.panels.slice(1).every(p => p.range === "30"), "Picker icon selects only its chart");
     find('[data-tab="items"]').click();
     find('[data-sort="stack_price"]').click();
     find('.market-period-filters [data-period="30"]').click();
@@ -232,6 +242,13 @@ async function run() {
     check(connected() && destroyed === 1 && !first.chart, "Chart failure stays isolated");
     selectCommodity(first, "iron");
     check(created - destroyed === 4, "Chart count remains bounded after recovery");
+    for (const days of ["1", "7", "30", "90", "all"]) {
+        find('[data-period="' + days + '"]').click();
+        period.value = days;
+        period.dispatchEvent(new Event("change"));
+        check(state.marketPeriod === days && period.value === days
+            && find(".market-period-filters .active").dataset.period === days, "Selected period " + days);
+    }
     result.textContent = "PASS";
 }
 
