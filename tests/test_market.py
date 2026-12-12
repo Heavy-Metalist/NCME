@@ -97,7 +97,7 @@ class MarketTests(unittest.TestCase):
     def test_no_recent_sales(self):
         data = feed()
         for row in data["trades"]:
-            row[3] = "b"
+            row[0] = NOW // 1000 - 8 * 86400
         with self.assertRaises(InvalidMarket):
             validate_market(data, NOW)
 
@@ -147,20 +147,29 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(len(result["items"]), 12)
         iron = next(item for item in result["items"] if item["id"] == IRON)
         self.assertEqual(iron["name"], "Iron Ingot")
-        self.assertEqual(iron["stack_price"], 8)
-        self.assertEqual(iron["unit_price"], 0.125)
-        self.assertEqual(iron["turnover_7d"], 31)
-        self.assertEqual(iron["transactions_7d"], 3)
-        self.assertEqual(iron["volume_7d"], 224)
-        self.assertEqual(iron["price_change_7d"], 100)
-        self.assertEqual(result["trends"]["most_traded"][0], iron)
+        self.assertEqual((result["version"], result["valuation_days"]), (2, 30))
+        self.assertEqual(iron["stack_price"], 19835 / 1568 * 64)
+        self.assertEqual(iron["unit_price"], 19835 / 1568)
+        self.assertEqual(iron["turnover_7d"], 19831)
+        self.assertEqual(iron["transactions_7d"], 23)
+        self.assertEqual(iron["volume_7d"], 1504)
+        week = 19831 / 1504 * 64
+        self.assertAlmostEqual(iron["price_change_7d"], (week / 4 - 1) * 100)
+        self.assertEqual(result["trends"]["most_traded"][0]["stack_price"], week)
         point = result["history"][IRON][-1]
-        self.assertEqual(point, dict(date=point["date"], price=8, low=6, high=10,
-                                     volume=224, transactions=3))
+        self.assertEqual(point, dict(date=point["date"], price=week, low=6, high=990,
+                                     volume=1504, transactions=23, turnover=19831))
         periods = result["period_valuations"]
         self.assertEqual([periods[d][IRON]["stack_price"] for d in ("1", "7", "30")],
-                         [8, 8, 7])
+                         [week, week, iron["stack_price"]])
         self.assertIsNone(periods["30"][IRON]["price_change"])
+
+    def test_buy_only_market(self):
+        data = feed()
+        for row in data["trades"]:
+            row[3] = "b"
+        clean = validate_market(data, NOW)
+        self.assertEqual(engine.build_period_valuations(clean)["7"][IRON]["transactions"], 23)
 
     def test_currency_calculations(self):
         engine.test_calculations()

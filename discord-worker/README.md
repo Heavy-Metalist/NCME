@@ -81,20 +81,21 @@ accent and the navy PNG chart use the website palette.
 - **Price History** opens on the most traded commodity by seven-day
   transaction count. Search for a name, choose a result and switch between
   today (1D), seven or thirty UTC days and all published history. Dots
-  represent observed daily medians. Lines stop at missing days. Range
+  represent observed daily VWAP in v2. Lines stop at missing days. Range
   extrema use the published daily highs and lows. Current valuation is
-  always 7D. Period changes come from the corresponding published period,
+  the selected period, defaulting to 30D. ALL shows the 30D quote. Period changes come from the corresponding published period,
   with N/A for missing comparisons and no invented all-time comparison.
-- **All Commodities** shows ten quotes per page, defaulting to 7D. Test both
-  alphabetical and numeric directions, 1D/7D/1M, search and Clear Search.
+- **All Commodities** shows ten quotes per page, defaulting to 30D. Test both
+  alphabetical and numeric directions, 1D/7D/30D, search and Clear Search.
   Missing prices sort last. New snapshots can move rows between pages.
 - **Trending** displays the four published rankings in their original order.
   Counts, volume changes and price changes come directly from NCME.
 - **Trade Calculator** defaults to Iron Ingot if present. Select a commodity,
   use a preset or enter 1 to 1,000,000,000 whole items. The total uses the
-  seven-day unit price before display rounding. Multiply by nine and round
-  to the nearest coin, then split by 729, 81, 9 and 1. The separate
-  whole-nugget estimate rounds to at least one GN, like the website.
+  selected 1D, 7D or 30D unit price (default 30D) before display rounding.
+  Multiply the total by nine and round up to a whole coin, then split by
+  729, 81, 9 and 1. GB, GI, GN and GC represent gold blocks, ingots,
+  nuggets and coins. Details include the decimal GN reference.
 
 Search accepts a case-insensitive name fragment of up to 48 characters.
 Only enter commodity names. The private control IDs carry filter settings
@@ -133,11 +134,13 @@ a read but cannot publish or edit a dashboard.
 
 The only Worker data source is
 `https://heavy-metalist.github.io/NCME/data/market.json`. Redirects are
-rejected. The Worker checks the v1 summary and price units and uses the
+rejected. The Worker accepts legacy v1 and VWAP v2 with a 30D primary quote and uses the
 last published snapshot, which may be old while scheduled collection is
 disabled. The fetch has a 1.5-second timeout to leave time within Discord's
 three-second response window. Failures produce a generic private message.
-For rollback, restore the previous Worker version and matching bindings.
+Follow the [Worker-first release and rollback sequence](../README.md#compatible-release-order).
+The footer identifies legacy medians or VWAP and the source time. Each data
+view fetches the published snapshot again, with redirects blocked.
 A moderator can remove the dashboard separately.
 
 ## Offline tests

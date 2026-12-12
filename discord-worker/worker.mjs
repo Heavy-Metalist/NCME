@@ -47,9 +47,9 @@ function sessionReply(view, selected, update, rows = []) {
 }
 
 const PAGE_SIZE = 10;
-const periods = { "1": "1D", "7": "7D", "30": "1M" };
+const periods = { "1": "1D", "7": "7D", "30": "30D" };
 const sorts = { az: "A–Z", za: "Z–A", low: "Price ↑", high: "Price ↓" };
-const defaults = { period: "7", sort: "az", page: 1, query: "" };
+const defaults = { period: "30", sort: "az", page: 1, query: "" };
 const unavailable = "Market data is temporarily unavailable. Please try again later.";
 
 // Each button carries the current view, bounded well below Discord's 100-character limit.
@@ -142,7 +142,7 @@ function commodityList(market, view) {
     const page = Math.max(1, Math.min(view.page, pages));
     const start = (page - 1) * PAGE_SIZE;
     const fields = entries.slice(start, start + PAGE_SIZE).map(({ name, price, change }) =>
-        field(name, `**${gn(price)}**  ·  ${percent(change)}`, false));
+        field(name, `**${denominations(price)}**  ·  ${percent(change)}`, false));
     const embed = card("All Commodities  /  " + periods[view.period],
         `Page ${page}/${pages}  ·  ${entries.length} results  ·  ${sorts[view.sort]}\n` +
         (fields.length ? "Valuation per 64 items  ·  Price change" : "No matching commodities."), fields, market);
@@ -156,6 +156,20 @@ async function browse(view, update) {
     } catch {
         return sessionReply(unavailable, ITEMS, update, browserRows(view, view.page));
     }
+}
+
+function paymentCoins(value) {
+    return Math.max(1, Math.ceil(value * 9));
+}
+
+function denominations(value, full = false) {
+    if (!Number.isFinite(value) || value <= 0) return "N/A";
+    const coins = paymentCoins(value);
+    if (!Number.isSafeInteger(coins)) return "N/A";
+    const amounts = [Math.floor(coins / 729), Math.floor(coins % 729 / 81), Math.floor(coins % 81 / 9), coins % 9];
+    const labels = full ? ["Gold Block", "Gold Ingot", "Gold Nugget", "Gold Coin"] : ["GB", "GI", "GN", "GC"];
+    return amounts.map((n, i) => n ? n.toLocaleString("en-US") + " " + labels[i]
+        + (full && n !== 1 ? "s" : "") : "").filter(Boolean).join(full ? " + " : " ");
 }
 
 const DAY = 86400000;
@@ -181,7 +195,8 @@ function card(title, description, fields = [], market) {
         author: { name: "NCME  /  New Constance Market Exchange" } };
     if (Number.isSafeInteger(market?.generated) && market.generated > 0 && market.generated < 1e13) {
         embed.timestamp = new Date(market.generated).toISOString();
-        embed.footer = { text: "Market snapshot" };
+        embed.footer = { text: market.version === 2 ? "VWAP · Source snapshot" : "Legacy median · Source snapshot" };
+        embed.description += "\nUpdated <t:" + Math.floor(market.generated / 1000) + ":R>";
     }
     return embed;
 }
@@ -198,7 +213,7 @@ async function trending(category, update) {
                 ? (Number.isSafeInteger(item.transactions_7d) ? prices.format(item.transactions_7d) + " trades" : "N/A")
                 : category === "rising_demand" ? percent(item.volume_change_7d) + " volume"
                     : percent(item.price_change_7d) + " price";
-            return field(`${index + 1}.  ${safeName(item)}`, `**${metric}**  ·  ${gn(item.stack_price)} / 64`, false);
+            return field(`${index + 1}.  ${safeName(item)}`, `**${metric}**  ·  ${denominations(item.stack_price)} / 64`, false);
         });
         return sessionReply(card("Trending  /  " + categories[category],
             fields.length ? "7D  ·  Changes compare the previous seven days." : "No qualifying commodities this week.",
@@ -249,35 +264,44 @@ async function matches(tool, setting, query, page) {
                 control(id(page + 1), "Next", false, page === pages));
         }
         return sessionReply(card(toolName(tool), results.length
-            ? `${results.length} matches  ·  Page ${page}/${pages}` : "No matching commodities. Try another name."),
+            ? `${results.length} matches  ·  Page ${page}/${pages}` : "No matching commodities. Try another name.", [], market),
             toolId(tool), true, rows);
     } catch {
         return sessionReply(unavailable, toolId(tool), true, rows);
     }
 }
 
-function calculate(item, quantity, market, update) {
+function detail(value) {
+    return positive(value) ? denominations(value, true) + " · " + gn(value) : "N/A";
+}
+
+function calculate(item, setting, market, update) {
+    // Pre-v2 private controls carried only the quantity and showed a seven-day quote.
+    const [amount, period = "7"] = setting.split("p");
+    const quantity = Number(amount);
     const key = itemKey(item);
     const rows = [
-        row([64, 128, 256, 512, 1728].map(n => control(`ncme:qty:${key}:${n}`, prices.format(n), n === quantity))),
-        row([searchButton("c", quantity), control("ncme:custom:" + key, "Custom quantity")])
+        row(Object.entries(periods).map(([days, label]) =>
+            control(`ncme:amount:${key}:${quantity}p${days}`, label, days === period))),
+        row([64, 128, 256, 512, 1728].map(n =>
+            control(`ncme:qty:${key}:${n}p${period}`, prices.format(n), n === quantity))),
+        row([searchButton("c", setting), control(`ncme:custom:${key}:${period}`, "Custom quantity")])
     ];
-    const total = item.unit_price * quantity;
-    const coins = Math.round(total * 9);
+    const quote = market.period_valuations?.[period]?.[item.id];
+    const total = quote?.unit_price * quantity;
+    const valid = positive(quote?.unit_price);
+    const safe = Number.isSafeInteger(paymentCoins(total));
     const fields = [
-        field("7D per 64", gn(item.stack_price)),
+        field(periods[period] + " per 64", detail(quote?.stack_price)),
         field("Quantity", prices.format(quantity)),
-        field("Estimated total", Number.isSafeInteger(coins) && positive(item.unit_price) ? gn(total) : "N/A")
+        field("Estimated total", valid && safe ? gn(total) : "N/A")
     ];
     let note = safeName(item);
-    if (!positive(item.unit_price)) note += "  ·  No recent trades";
-    else if (!Number.isSafeInteger(coins)) note += "  ·  Trade exceeds calculation limits";
+    if (!valid) note += "  ·  No recent trades";
+    else if (!safe) note += "  ·  Trade exceeds calculation limits";
     else {
-        const amounts = [Math.floor(coins / 729), Math.floor(coins % 729 / 81), Math.floor(coins % 81 / 9), coins % 9];
-        fields.push(field("Gold payment  ·  nearest coin",
-            ["Blocks", "Ingots", "Nuggets", "Coins"].map((unit, i) =>
-                `${unit} **${prices.format(amounts[i])}**`).join("  ·  "), false));
-        fields.push(field("Whole-nugget estimate", gn(Math.max(1, Math.round(total))), false));
+        fields.push(field("Gold payment  ·  rounded up to a coin", denominations(total, true), false));
+        fields.push(field("If paying only in nuggets", gn(Math.ceil(paymentCoins(total) / 9)), false));
     }
     return sessionReply(card("Trade Calculator", note, fields, market), CALC, update, rows);
 }
@@ -300,7 +324,9 @@ function historyView(item, range, market) {
     const key = itemKey(item);
     const rows = [row(Object.entries(ranges).map(([r, label]) =>
         control(`ncme:range:${key}:${r}`, label, r === range))), row([searchButton("h", range)])];
-    const fields = [field("Current 7D / 64", gn(item.stack_price))];
+    const period = range === "all" ? "30" : range;
+    const quote = market.period_valuations?.[period]?.[item.id];
+    const fields = [field("Current " + periods[period] + " / 64", detail(quote?.stack_price))];
     if (range !== "all") {
         const change = market.period_valuations?.[range]?.[item.id]?.price_change;
         fields.push(field(ranges[range] + " change", percent(change)));
@@ -308,8 +334,8 @@ function historyView(item, range, market) {
     if (points.length) {
         const highs = points.map(p => p.high).filter(positive);
         const lows = points.map(p => p.low).filter(positive);
-        fields.push(field("Range high", highs.length === points.length ? gn(Math.max(...highs)) : "N/A"),
-            field("Range low", lows.length === points.length ? gn(Math.min(...lows)) : "N/A"));
+        fields.push(field("Range high", highs.length === points.length ? detail(Math.max(...highs)) : "N/A"),
+            field("Range low", lows.length === points.length ? detail(Math.min(...lows)) : "N/A"));
     }
     const note = points.length
         ? `${points.length} daily observation${points.length === 1 ? "" : "s"}  ·  GN per 64  ·  UTC`
@@ -347,7 +373,7 @@ async function sendChart(interaction, view) {
         const form = new FormData();
         form.set("payload_json", JSON.stringify({
             ...data, embeds: [{ ...embed, image: { url: "attachment://" + filename } }],
-            attachments: [{ id: 0, filename, description: "Daily median price in GN per 64 items (UTC)" }]
+            attachments: [{ id: 0, filename, description: "Daily market price in GN per 64 items (UTC)" }]
         }));
         form.set("files[0]", image, filename);
         await editOriginal(url, form, false);
@@ -372,7 +398,7 @@ async function showTool(interaction, ctx, update, tool, setting, key) {
         }
         if (!item) return sessionReply("Commodity unavailable. Search again.", toolId(tool), update,
             [row([searchButton(tool, setting)])]);
-        if (tool === "c") return calculate(item, Number(setting), market, update);
+        if (tool === "c") return calculate(item, setting, market, update);
         const view = historyView(item, setting, market);
         if (!view.points.length) return sessionReply(view.embed, HISTORY, update, view.rows);
         if (!validId(interaction.id) || typeof interaction.token !== "string"
@@ -386,7 +412,7 @@ async function showTool(interaction, ctx, update, tool, setting, key) {
 
 function validSetting(tool, value) {
     return tool === "h" ? Object.hasOwn(ranges, value)
-        : /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 1_000_000_000;
+        : /^[1-9]\d{0,9}(?:p(?:1|7|30))?$/.test(value) && Number(value.split("p")[0]) <= 1_000_000_000;
 }
 
 function toolAction(interaction, ctx) {
@@ -401,7 +427,7 @@ function toolAction(interaction, ctx) {
     }
 
     const lookup = /^ncme:lookup:([hc]):([a-z0-9]+)$/.exec(id);
-    const custom = /^ncme:custom:([0-9a-f]{8})$/.exec(id);
+    const custom = /^ncme:custom:([0-9a-f]{8})(?::(1|7|30))?$/.exec(id);
     if (lookup && !validSetting(lookup[1], lookup[2])) return reject(400);
     if (interaction.type === 5) {
         if (id.startsWith("ncme:find:")) return submitSearch(data);
@@ -413,9 +439,9 @@ function toolAction(interaction, ctx) {
             || typeof input.value !== "string" || input.value.length > (custom ? 10 : 48)) return reject(400);
         const value = input.value.trim().toLowerCase();
         if (custom) {
-            if (!validSetting("c", value)) return sessionReply("Enter a whole quantity from 1 to 1,000,000,000.",
+            if (value.includes("p") || !validSetting("c", value)) return sessionReply("Enter a whole quantity from 1 to 1,000,000,000.",
                 CALC, true, [row([control(id, "Custom quantity")])]);
-            return showTool(interaction, ctx, true, "c", value, custom[1]);
+            return showTool(interaction, ctx, true, "c", value + "p" + (custom[2] ?? "7"), custom[1]);
         }
         if (!/^[a-z0-9 '(),_-]+$/.test(value)) return sessionReply("Enter a commodity name.",
             toolId(lookup[1]), true, [row([searchButton(lookup[1], lookup[2])])]);
@@ -426,7 +452,9 @@ function toolAction(interaction, ctx) {
     if (page && validSetting(page[1], page[2])) return matches(page[1], page[2], page[4], Number(page[3]));
     const range = /^ncme:range:([0-9a-f]{8}):(1|7|30|all)$/.exec(id);
     if (range) return showTool(interaction, ctx, true, "h", range[2], range[1]);
-    const qty = /^ncme:qty:([0-9a-f]{8}):(64|128|256|512|1728)$/.exec(id);
+    const amount = /^ncme:amount:([0-9a-f]{8}):([0-9]+p[0-9]+)$/.exec(id);
+    if (amount && validSetting("c", amount[2])) return showTool(interaction, ctx, true, "c", amount[2], amount[1]);
+    const qty = /^ncme:qty:([0-9a-f]{8}):((?:64|128|256|512|1728)(?:p(?:1|7|30))?)$/.exec(id);
     if (qty) return showTool(interaction, ctx, true, "c", qty[2], qty[1]);
     const category = /^ncme:trend:([a-z_]+)$/.exec(id);
     if (category && Object.hasOwn(categories, category[1])) return trending(category[1], true);
@@ -456,8 +484,8 @@ function handleInteraction(interaction, ctx) {
     switch (button[0]) {
         case ITEMS: return browse(defaults, update);
         case TREND: return trending("most_traded", update);
-        case CALC: return showTool(interaction, ctx, update, "c", "64");
-        case HISTORY: return showTool(interaction, ctx, update, "h", "7");
+        case CALC: return showTool(interaction, ctx, update, "c", "64p30");
+        case HISTORY: return showTool(interaction, ctx, update, "h", "30");
     }
 }
 
@@ -525,12 +553,14 @@ async function fetchMarket() {
     try {
         // Workers can reject "error" before fetching. "manual" never follows
         // Location, and the success check below rejects every 3xx response.
-        const response = await fetch(MARKET, { redirect: "manual", signal: controller.signal });
+        const response = await fetch(MARKET, { cache: "no-store", redirect: "manual", signal: controller.signal });
         if (!response.ok || response.redirected) throw new Error();
         const data = parseJSON(await readBytes(response, MAX_MARKET));
         const s = data?.summary;
         const counts = [s?.registered_items, s?.active_items_7d, s?.historical_points];
-        if (data?.version !== 1 || data.currency !== "GN" || data.reference_quantity !== 64
+        const supported = data?.version === 1 || (data?.version === 2 && data.valuation_days === 30
+            && Number.isSafeInteger(data.generated) && data.generated > 0 && data.generated < 1e13);
+        if (!supported || data.currency !== "GN" || data.reference_quantity !== 64
             || !counts.every(value => Number.isSafeInteger(value) && value >= 0)
             || !Array.isArray(data.items) || !data.items.length || s.registered_items !== data.items.length
             || s.active_items_7d > s.registered_items) throw new Error();

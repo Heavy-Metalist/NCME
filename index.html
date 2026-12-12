@@ -7,10 +7,10 @@
 
     <title>NCME | New Constance Market Exchange</title>
 
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=2">
     <script id="chart-library" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" async></script>
     <script src="assets/items.js" defer></script>
-    <script src="app.js" defer></script>
+    <script src="app.js?v=2" defer></script>
 </head>
 
 <body>
@@ -30,6 +30,10 @@
         <div id="market-status" role="status">Connecting to market...</div>
     </header>
 
+    <div class="freshness">
+        <span id="last-updated">Source snapshot pending</span>
+        <span id="next-check"></span>
+    </div>
     <main>
         <section id="history" class="tab-content active" aria-label="Price History">
             <div class="market-stats">
@@ -66,8 +70,8 @@
                     </details>
                     <div class="time-filters" role="group" aria-label="Chart range">
                         <button data-range="1">Today</button>
-                        <button data-range="7" aria-pressed="true">7D</button>
-                        <button data-range="30">30D</button>
+                        <button data-range="7">7D</button>
+                        <button data-range="30" aria-pressed="true">30D</button>
                         <button data-range="all">All</button>
                     </div>
                     <div class="quote">
@@ -94,18 +98,18 @@
                     1D
                 </button>
 
-                <button type="button" data-period="7" class="active">
+                <button type="button" data-period="7">
                     7D
                 </button>
 
-                <button type="button" data-period="30">
-                    1M
+                <button type="button" data-period="30" class="active">
+                    30D
                 </button>
 
             </div>
 
             <p id="market-period-description">
-                Market valuation: Last 7 days
+                VWAP · Last 30 UTC days
             </p>
 
             <input type="search" id="item-search"
@@ -134,7 +138,7 @@
 
                             <th>
                                 <button type="button" class="sort-header" data-sort="price_change" id="period-change-header">
-                                    7D Change ↕
+                                    30D Change ↕
                                 </button>
                             </th>
                         </tr>
@@ -149,7 +153,7 @@
         <!-- TRENDING COMMODITIES -->
 
         <section id="trending" class="tab-content">
-            <h2>Market Trends</h2>
+            <h2>Market Trends · 7D vs previous 7D</h2>
 
             <div class="trending-grid">
                 <div class="trend-card">
@@ -202,6 +206,12 @@
             Estimate the market value of your commodities.
         </p>
 
+        <label for="calculator-period">Valuation period</label>
+        <select id="calculator-period">
+            <option value="1">1D · Today UTC</option>
+            <option value="7">7D</option>
+            <option value="30" selected>30D</option>
+        </select>
         <label for="calculator-item">
             Commodity
         </label>
@@ -279,9 +289,7 @@
         <p id="calculator-payment"></p>
 
         <p class="calculator-disclaimer">
-            Estimated value based on the 7-day median
-            market price. Currency breakdown rounded
-            to the nearest coin.
+            Completed-trade VWAP. Payment rounds up to the next whole coin.
         </p>
 
     </div>
@@ -291,8 +299,10 @@
     <footer>
         <p>NCME | New Constance Market Exchange</p>
         <p>Market intelligence for the citizens of New Constance.</p>
-        <p>Data provided by Settlers Market.</p>
-        <p id="last-updated">Last updated: --</p>
+        <p>Data provided by Settlers Market. Daily prices use completed-trade VWAP.</p>
+        <p>GB · Gold Block &nbsp; GI · Gold Ingot &nbsp; GN · Gold Nugget &nbsp; GC · Gold Coin</p>
+        <p>Payable estimates round up to a whole coin.</p>
+
     </footer>
 
 </body>

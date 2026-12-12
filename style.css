@@ -450,10 +450,6 @@ footer p:first-child {
     margin-bottom: 8px;
 }
 
-#last-updated {
-    margin-top: 12px;
-}
-
 /* RESPONSIVE DESIGN */
 
 @media (max-width: 850px) {
@@ -880,4 +876,21 @@ body {
 
 .trend-row > :last-child {
     flex: none;
+}
+
+.freshness {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 20px;
+    padding: 6px 12px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.quote strong, #total-turnover {
+    overflow-wrap: anywhere;
+    font-size: clamp(14px, 1.25vw, 18px);
 }

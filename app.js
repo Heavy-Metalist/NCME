@@ -8,7 +8,7 @@
 
 const CONFIG = {
     apiUrl: "./data/market.json",
-    refreshInterval: 60000,
+    refreshInterval: 300000,
     currency: "GN",
     defaultStackSize: 64
 };
@@ -21,7 +21,7 @@ const state = {
     rows: new Map(),
     panels: [],
     lastUpdated: null,
-    marketPeriod: "7",
+    marketPeriod: "30",
     sortColumn: "name",
     sortAscending: true
 };
@@ -80,25 +80,76 @@ function formatNumber(value, decimals = 2) {
 let pendingRefresh;
 let lastResponse;
 
+function paymentCoins(value) {
+    return Math.max(1, Math.ceil(value * 9));
+}
+
+function denominations(value, full = false) {
+    if (!Number.isFinite(value) || value <= 0) return "N/A";
+    const coins = paymentCoins(value);
+    if (!Number.isSafeInteger(coins)) return "N/A";
+    const amounts = [Math.floor(coins / 729), Math.floor(coins % 729 / 81), Math.floor(coins % 81 / 9), coins % 9];
+    const labels = full ? ["Gold Block", "Gold Ingot", "Gold Nugget", "Gold Coin"] : ["GB", "GI", "GN", "GC"];
+    return amounts.map((n, i) => n ? n.toLocaleString("en-US") + " " + labels[i]
+        + (full && n !== 1 ? "s" : "") : "").filter(Boolean).join(full ? " + " : " ");
+}
+
+let nextCheck = 0;
+let refreshTimer;
+
+function showFreshness() {
+    const now = Date.now();
+    if (state.lastUpdated) {
+        const minutes = Math.max(0, Math.floor((now - state.lastUpdated) / 60000));
+        const age = minutes < 1 ? "under a minute" : minutes < 60 ? minutes + " min"
+            : Math.floor(minutes / 60) + " h " + minutes % 60 + " min";
+        document.getElementById("last-updated").textContent =
+            "Source snapshot · " + state.lastUpdated.toISOString().slice(0, 19).replace("T", " ")
+            + " UTC · " + age + " ago";
+    }
+    document.getElementById("next-check").textContent = nextCheck > now
+        ? "Next website check · " + new Date(nextCheck).toLocaleTimeString() + " local"
+        : "Checking for updates…";
+}
+
+function resumeChecks() {
+    if (document.hidden) return;
+    if (Date.now() >= nextCheck) loadMarketData();
+    else showFreshness();
+}
+
 function loadMarketData() {
     // Timer ticks and manual refreshes share the entire request, including body reads.
-    pendingRefresh ??= refreshMarket().finally(() => { pendingRefresh = null; });
+    if (pendingRefresh) return pendingRefresh;
+    clearTimeout(refreshTimer);
+    nextCheck = Date.now() + CONFIG.refreshInterval;
+    pendingRefresh = refreshMarket().finally(() => {
+        pendingRefresh = null;
+        refreshTimer = setTimeout(resumeChecks, Math.max(0, nextCheck - Date.now()));
+        showFreshness();
+    });
     return pendingRefresh;
 }
 
 function validateSnapshot(data) {
     const numeric = value => value === null || Number.isFinite(value);
+    const price = value => value === null || (Number.isFinite(value) && value > 0);
     const validItem = item => typeof item?.id === "string" && typeof item.name === "string"
-        && numeric(item.stack_price) && numeric(item.unit_price) && numeric(item.price_change_7d);
+        && price(item.stack_price) && price(item.unit_price) && numeric(item.price_change_7d);
     const validHistory = records => Array.isArray(records)
         && records.every(record => typeof record?.date === "string" && Number.isFinite(record.price));
     const validPeriod = period => period && data.items.every(({ id }) =>
-        numeric(period[id]?.stack_price) && numeric(period[id]?.price_change));
+        price(period[id]?.unit_price) && price(period[id]?.stack_price)
+        && period[id].stack_price === (period[id].unit_price === null ? null : period[id].unit_price * 64)
+        && numeric(period[id]?.price_change));
     const lists = ["most_traded", "rising_demand", "top_gainers", "top_losers"];
 
-    if (!Number.isSafeInteger(data?.generated) || !Number.isFinite(new Date(data.generated).getTime())
-        || data.generated < state.marketData?.generated || !data.summary
+    if (data?.version !== 2 || data.valuation_days !== 30 || data.currency !== "GN"
+        || data.reference_quantity !== 64 || !Number.isSafeInteger(data.generated) || !Number.isFinite(new Date(data.generated).getTime())
+        || data.generated <= 0 || data.generated < state.marketData?.generated || !data.summary
         || !Array.isArray(data.items) || !data.items.length || !data.items.every(validItem)
+        || data.summary.registered_items !== data.items.length
+        || new Set(data.items.map(item => item.id)).size !== data.items.length
         || !lists.every(key => Array.isArray(data.trends?.[key]) && data.trends[key].every(validItem))
         || !["1", "7", "30"].every(key => validPeriod(data.period_valuations?.[key]))
         || !data.items.every(item => validHistory(data.history?.[item.id]))) {
@@ -108,24 +159,30 @@ function validateSnapshot(data) {
 
 async function refreshMarket() {
     const status = document.getElementById("market-status");
+    status.textContent = "Checking for updates…";
+    status.style.color = "";
+    showFreshness();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     try {
         const response = await fetch(CONFIG.apiUrl, {
-            cache: "no-cache",
+            cache: "no-store",
             signal: controller.signal
         });
         if (!response.ok) throw new Error("Market request failed");
 
         // Compare the body, not just generated, so corrections are never missed.
         const body = await response.text();
+        let outcome = "Checked · no change";
         if (body !== lastResponse) {
             const data = JSON.parse(body);
             validateSnapshot(data);
+            outcome = !state.marketData ? "Market data connected"
+                : data.generated > state.marketData.generated ? "New snapshot received" : "Snapshot corrected";
             applySnapshot(data);
             lastResponse = body;
         }
-        status.textContent = "Market data connected";
+        status.textContent = outcome;
         status.style.color = "#4ade80";
     } catch {
         status.textContent = state.marketData
@@ -141,6 +198,8 @@ function applySnapshot(data) {
     const previous = state.marketData;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const itemsChanged = !same(previous?.items, data.items);
+    const catalogChanged = !previous || previous.items.length !== data.items.length
+        || data.items.some(({id, name}, i) => previous.items[i].id !== id || previous.items[i].name !== name);
     state.marketData = data;
     state.lastUpdated = new Date(data.generated);
     updateOverview();
@@ -150,15 +209,19 @@ function applySnapshot(data) {
         state.searchIndex = data.items.map(item => ({
             item, name: item.name.toLowerCase(), id: item.id.toLowerCase()
         }));
-        populateCalculatorSelector();
+    }
+    if (catalogChanged) {
+        populateCalculatorSelector(!previous);
+    } else {
+        updateTradeCalculator();
     }
     const period = state.marketPeriod;
-    if (itemsChanged || !same(previous.period_valuations[period], data.period_valuations[period])) {
+    if (catalogChanged || !same(previous.period_valuations[period], data.period_valuations[period])) {
         state.rows.clear();
         renderMarketTable();
     }
     if (!same(previous?.trends, data.trends)) renderMarketTrends();
-    refreshHistory(itemsChanged);
+    refreshHistory(catalogChanged);
 }
 
 function matchingItems(query) {
@@ -185,11 +248,11 @@ function updateOverview() {
     document.getElementById("total-volume").textContent =
         formatNumber(summary.volume_7d, 0);
 
-    document.getElementById("total-turnover").textContent =
-        `${formatNumber(summary.turnover_7d)} GN`;
+    const turnover = document.getElementById("total-turnover");
+    turnover.textContent = denominations(summary.turnover_7d);
+    turnover.title = formatNumber(summary.turnover_7d, 6) + " GN";
 
-    document.getElementById("last-updated").textContent =
-        `Last updated: ${state.lastUpdated.toLocaleString()}`;
+    showFreshness();
 }
 
 // =========================================
@@ -291,9 +354,8 @@ function renderMarketTable() {
 
         price.className = "market-price";
 
-        price.textContent = stackPrice === null
-            ? "No recent trades"
-            : `${formatNumber(stackPrice, 4)} GN`;
+        price.textContent = denominations(stackPrice);
+        if (stackPrice != null) price.title = formatNumber(stackPrice, 6) + " GN / 64";
 
         const change = document.createElement("td");
 
@@ -359,19 +421,25 @@ function renderPriceChart(panel) {
     const message = root.querySelector(".chart-container p");
     const canvas = root.querySelector("canvas");
 
-    summary.replaceChildren();
-    if (itemId) summary.append(createCommodityIcon(itemId));
-    const name = document.createElement("span");
-    name.textContent = item?.name ?? itemId ?? "Select commodity";
-    summary.append(name);
-    summary.title = name.textContent;
-    canvas.setAttribute("aria-label", name.textContent + " daily median price in GN per 64 items");
-
-    price.textContent = item?.stack_price == null
-        ? (item ? "No recent trades" : "Unavailable")
-        : `${formatNumber(item.stack_price, 4)} GN / 64`;
-    const delta = item?.price_change_7d;
-    change.textContent = `${formatPriceChange(delta)} · 7D`;
+    const name = item?.name ?? itemId ?? "Select commodity";
+    if (summary.title !== name || summary.dataset.id !== itemId) {
+        summary.replaceChildren();
+        if (itemId) summary.append(createCommodityIcon(itemId));
+        const label = document.createElement("span");
+        label.textContent = name;
+        summary.append(label);
+        summary.title = name;
+        summary.dataset.id = itemId;
+        canvas.setAttribute("aria-label", name + " daily VWAP in GN per 64 items");
+    }
+    const period = range === "all" ? "30" : range;
+    const quote = state.marketData.period_valuations[period][itemId];
+    const stack = quote?.stack_price;
+    price.textContent = stack == null ? "N/A" : denominations(stack, true);
+    price.title = stack == null ? "" : formatNumber(stack, 6) + " GN / 64";
+    const delta = quote?.price_change;
+    change.textContent = (stack == null ? "" : formatNumber(stack, 4) + " GN / 64 · ")
+        + period + "D · " + formatPriceChange(delta);
     change.className = "change " + (delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
 
     let records = state.marketData.history?.[itemId] ?? [];
@@ -454,7 +522,7 @@ function chartOptions(panel, labels, prices, radius) {
 
             datasets: [{
 
-                label: "Median price (GN / 64)",
+                label: "Daily VWAP (GN / 64)",
 
                 data: prices,
 
@@ -515,6 +583,7 @@ function chartOptions(panel, labels, prices, radius) {
                                 panel.records[context[0].dataIndex];
 
                             return [
+                                denominations(record.price, true),
                                 `Low: ${formatNumber(record.low, 4)} GN`,
                                 `High: ${formatNumber(record.high, 4)} GN`,
                                 `Volume: ${formatNumber(record.volume, 0)}`,
@@ -589,7 +658,7 @@ function initializePriceHistory() {
         grid.append(root);
         const picker = root.querySelector(".picker");
         const search = picker.querySelector("input");
-        const panel = { root, picker, search, range: "7" };
+        const panel = { root, picker, search, range: "30" };
         state.panels.push(panel);
 
         picker.querySelector("summary").addEventListener("click", () => {
@@ -728,13 +797,13 @@ function renderMarketTrends() {
 // NCME TRADE CALCULATOR
 // =========================================
 
-function populateCalculatorSelector() {
+function populateCalculatorSelector(initial) {
 
     const selector = document.getElementById(
         "calculator-item"
     );
 
-    const previousSelection = selector.value;
+    const previousSelection = initial ? (state.itemsById.has("minecraft:iron_ingot") ? "minecraft:iron_ingot" : "") : selector.value;
 
     selector.replaceChildren();
 
@@ -751,17 +820,15 @@ function populateCalculatorSelector() {
 
         option.value = item.id;
 
-        option.textContent = item.stack_price === null
-            ? `${item.name} (No recent trades)`
-            : item.name;
-
-        option.disabled = item.stack_price === null;
+        option.textContent = item.name;
 
         selector.appendChild(option);
     });
 
-    selector.value =
-        previousSelection || "minecraft:iron_ingot";
+    if (previousSelection && !state.itemsById.has(previousSelection)) {
+        selector.appendChild(new Option("Unavailable", previousSelection));
+    }
+    selector.value = previousSelection;
 
     updateTradeCalculator();
 }
@@ -770,11 +837,11 @@ function resetCalculatorResults() {
 
     document.getElementById(
         "calculator-stack-price"
-    ).textContent = "-- GN";
+    ).textContent = "N/A";
 
     document.getElementById(
         "calculator-total"
-    ).textContent = "-- GN";
+    ).textContent = "N/A";
 
     ["blocks", "ingots", "nuggets", "coins"]
         .forEach(currency => {
@@ -803,7 +870,8 @@ function updateTradeCalculator() {
         ).value
     );
 
-    const item = state.itemsById.get(itemId);
+    const period = document.getElementById("calculator-period").value;
+    const item = state.marketData.period_valuations[period][itemId];
 
     const stacksDisplay = document.getElementById(
         "calculator-stacks"
@@ -831,8 +899,9 @@ function updateTradeCalculator() {
         (remainder > 0 ? ` + ${remainder} items` : "");
 
     if (!item || item.unit_price === null) {
-
         resetCalculatorResults();
+        if (itemId) document.getElementById("calculator-payment").textContent =
+            "No completed trades available for this period.";
 
         return;
     }
@@ -841,9 +910,9 @@ function updateTradeCalculator() {
 
     const totalNuggets = item.unit_price * quantity;
 
-    // Convert to the nearest gold coin
+    // Round only the final payment
 
-    const totalCoins = Math.round(totalNuggets * 9);
+    const totalCoins = paymentCoins(totalNuggets);
 
     if (!Number.isSafeInteger(totalCoins)) {
 
@@ -874,7 +943,7 @@ function updateTradeCalculator() {
     document.getElementById(
         "calculator-stack-price"
     ).textContent =
-        `${formatNumber(item.stack_price, 4)} GN`;
+        `${denominations(item.stack_price, true)} · ${formatNumber(item.stack_price, 4)} GN`;
 
     document.getElementById(
         "calculator-total"
@@ -899,18 +968,9 @@ function updateTradeCalculator() {
         "calculator-coins"
     ).textContent = coins;
 
-    // Whole-nugget payment estimate
-
-    const payableNuggets = Math.max(
-        1,
-        Math.round(totalNuggets)
-    );
-
-    document.getElementById(
-        "calculator-payment"
-    ).textContent =
-        `Estimated whole-nugget payment: ` +
-        `${formatNumber(payableNuggets, 0)} GN`;
+    document.getElementById("calculator-payment").textContent =
+        "Payable · " + denominations(totalNuggets, true)
+        + " · Nuggets only: " + formatNumber(Math.ceil(totalCoins / 9), 0) + " GN";
 }
 
 function initializeTradeCalculator() {
@@ -941,6 +1001,8 @@ function initializeTradeCalculator() {
         arrow.textContent =
             content.hidden ? "▲" : "▼";
     });
+
+    document.getElementById("calculator-period").addEventListener("change", updateTradeCalculator);
 
     // Commodity selection
 
@@ -1044,9 +1106,7 @@ function updateSortHeaders() {
     const labels = {
         name: "Commodity",
         stack_price: "Market Price",
-        price_change: state.marketPeriod === "30"
-            ? "1M Change"
-            : `${state.marketPeriod}D Change`
+        price_change: `${state.marketPeriod}D Change`
     };
 
     headers.forEach(button => {
@@ -1118,9 +1178,9 @@ function initializeMarketPeriods() {
     );
 
     const labels = {
-        "1": "Last 24 hours",
-        "7": "Last 7 days",
-        "30": "Last 30 days"
+        "1": "Today UTC",
+        "7": "Last 7 UTC days",
+        "30": "Last 30 UTC days"
     };
 
     buttons.forEach(button => {
@@ -1139,7 +1199,7 @@ function initializeMarketPeriods() {
             });
 
             description.textContent =
-                `Market valuation: ${labels[state.marketPeriod]}`;
+                `VWAP · ${labels[state.marketPeriod]}`;
 
             
             updateSortHeaders();
@@ -1168,7 +1228,9 @@ function initializeApp() {
 
     loadMarketData();
 
-    setInterval(loadMarketData, CONFIG.refreshInterval);
+    setInterval(() => { if (!document.hidden) showFreshness(); }, 30000);
+    document.addEventListener("visibilitychange", resumeChecks);
+    window.addEventListener("pageshow", resumeChecks);
 }
 
 

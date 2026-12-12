@@ -27,7 +27,7 @@ const market = {
     trends: {most_traded: [], rising_demand: [], top_gainers: [], top_losers: []},
     version: 1, currency: "GN", reference_quantity: 64,
     items: [{ id: "a", name: "@everyone https://example.invalid" }],
-    period_valuations: { "7": {} },
+    period_valuations: { "7": {}, "30": {} },
     summary: { registered_items: 1, active_items_7d: 1, historical_points: 9 }
 };
 
@@ -126,7 +126,7 @@ test("Workers without fetch_redirect_error accept the published NCME v1 shape", 
         version: 1, currency: "GN", reference_quantity: 64,
         summary: { registered_items: 218, active_items_7d: 81, historical_points: 1023 },
         items: Array.from({ length: 218 }, (_, i) => ({ id: String(i), name: "Item " + i })),
-        period_valuations: { "7": {} }
+        period_valuations: { "7": {}, "30": {} }
     };
     globalThis.fetch = async (url, init) => {
         // Node accepts redirect: "error" even when the Workers runtime does not.
@@ -392,10 +392,11 @@ test("10 per page, boundaries, exact period values, changes and missing prices",
     assert.equal(reply.type, 4);
     assert.equal(reply.data.flags, 64);
     limits(reply);
-    assert.match(display(reply), /7D.*Page 1\/3/);
+    assert.match(display(reply), /30D.*Page 1\/3/);
+    reply = await press(reply, "7D");
     assert.match(display(reply), /Item 00 · \*\*N\/A\*\*  ·  N\/A/);
-    assert.match(display(reply), /Item 01 · \*\*699 GN\*\*  ·  -1.00%/);
-    assert.match(display(reply), /Item 03 · \*\*697 GN\*\*  ·  \+1.00%/);
+    assert.match(display(reply), /Item 01 · \*\*8 GB 5 GI 6 GN\*\*  ·  -1.00%/);
+    assert.match(display(reply), /Item 03 · \*\*8 GB 5 GI 4 GN\*\*  ·  \+1.00%/);
     assert.equal(reply.data.components[2].components[0].disabled, true);
     for (const [page, count] of [[1,10],[2,10],[3,3]]) {
         if (page > 1) reply = await press(reply, "Next");
@@ -407,11 +408,11 @@ test("10 per page, boundaries, exact period values, changes and missing prices",
     assert.equal(reply.type, 7);
     assert.match(display(reply), /Page 2\/3/);
     reply = await press(reply, "1D");
-    assert.match(display(reply), /Item 01 · \*\*99 GN\*\*  ·  -1.00%/);
-    reply = await press(reply, "1M");
-    assert.match(display(reply), /Item 01 · \*\*2,999 GN\*\*  ·  N\/A/);
+    assert.match(display(reply), /Item 01 · \*\*1 GB 2 GI\*\*  ·  -1.00%/);
+    reply = await press(reply, "30D");
+    assert.match(display(reply), /Item 01 · \*\*37 GB 2 GN\*\*  ·  N\/A/);
     reply = await press(reply, "7D");
-    assert.match(display(reply), /Item 01 · \*\*699/);
+    assert.match(display(reply), /Item 01 · \*\*8 GB 5 GI 6 GN/);
 });
 
 test("numeric and alphabetical sorts in both directions, N/A last for either price order", async () => {
@@ -437,7 +438,7 @@ test("modal keeps sort and period across private search, paging, empty results a
     reply = await (await submit(modal, "iTeM 1")).json();
     assert.equal(reply.type, 7);
     assert.match(display(reply), /1D.*10 results/);
-    assert.match(display(reply), /Item 19 · \*\*81/);
+    assert.match(display(reply), /Item 19 · \*\*1 GB/);
     reply = await (await submit(modal, "item")).json();
     reply = await press(reply, "Next");
     assert.match(display(reply), /Page 2\/3/);
@@ -447,7 +448,7 @@ test("modal keeps sort and period across private search, paging, empty results a
     reply = await press(reply, "Clear Search");
     assert.match(display(reply), /23 results/);
     const menu = await press(reply, "Main Menu");
-    assert.match(display(await press(menu, "All Commodities")), /7D.*Page 1/);
+    assert.match(display(await press(menu, "All Commodities")), /30D.*Page 1/);
 });
 
 test("reject forged view state and unauthorized or malformed modal submissions", async () => {
@@ -476,7 +477,7 @@ test("long labels, invalid values and market failures retain safe private contro
     const data = fixture();
     for (const item of data.items) item.name = "a".repeat(100);
     data.items[0].name = "@everyone https://example.invalid";
-    for (const value of Object.values(data.period_valuations["7"])) {
+    for (const value of Object.values(data.period_valuations["30"])) {
         value.stack_price = "https://example.invalid";
         value.price_change = "PrivateShop";
     }
@@ -503,11 +504,11 @@ function toolsFixture() {
         ["2026-10-01", 4], ["2026-12-01", 6], ["2026-12-10", 8], ["2026-12-12", 10]
     ];
     const snapshot = {
-        ...market, items: [iron, coal], summary: {...market.summary, registered_items: 2},
+        ...market, version: 2, valuation_days: 30, items: [iron, coal], summary: {...market.summary, registered_items: 2},
         history: { [iron.id]: days.map(([date, price]) => ({ date, price, high: price + 1, low: price - 1 })) },
         trends: { most_traded: [iron, coal], top_gainers: [iron], top_losers: [coal], rising_demand: [iron] },
         period_valuations: Object.fromEntries(["1","7","30"].map(d => [d, {
-            [iron.id]: { stack_price: 8, price_change: d === "30" ? null : Number(d) }
+            [iron.id]: d === "30" ? iron : { ...iron, price_change: Number(d) }, [coal.id]: coal
         }]))
     };
     const edits = [];
@@ -566,13 +567,16 @@ test("defer private chart, replace attachment across ranges, never bridge missin
     const initial = await action("ncme:history", {flags: 0});
     assert.deepEqual(initial.reply, {type: 5, data: {flags: 64}});
     let view = await unpack(edits[0]);
-    assert.match(display(view), /2 daily observations.*Current 7D.*8 GN.*7D change.*7.00%.*Range high.*11 GN.*Range low.*7 GN/);
+    assert.match(display(view), /30D.*3 daily observations.*Current 30D/s);
+    await action(buttonId(view, "7D"));
+    view = await unpack(edits[1]);
+    assert.match(display(view), /2 daily observations.*Current 7D.*8 GN.*7D change.*7.00%.*Range high.*11 GN.*Range low.*7 GN/s);
     // Dec 11 lies between observed points. Only grid/background may occupy this column.
     for (let y = 54; y < 304; y++) assert.notEqual(view.pixels[y * 841 + 663 + 1], 3);
-    for (const [i, label, count] of [[1,"1D",1],[2,"1M",3],[3,"ALL",4]]) {
+    for (const [i, label, count] of [[1,"1D",1],[2,"30D",3],[3,"ALL",4]]) {
         const {reply} = await action(buttonId(view, label), {messageId: String(300000000000000001n + BigInt(i))});
         assert.deepEqual(reply, {type: 6});
-        const next = await unpack(edits[i]);
+        const next = await unpack(edits[i + 1]);
         assert.notEqual(next.filename, view.filename);
         assert.ok(display(next).includes(count + " daily observation"));
         assert.notDeepEqual(next.pixels, view.pixels);
@@ -624,14 +628,14 @@ test("search, select and preserve chart range or calculator quantity in independ
     const {reply: history} = await action("ncme:lookup:h:30", {input: "Coal", user: bob});
     const select = history.data.components[0].components[0];
     const {reply: empty} = await action(select.custom_id, {choice, user: bob});
-    assert.match(display(empty), /1M.*Coal.*No trades/s);
+    assert.match(display(empty), /30D.*Coal.*No trades/s);
     assert.equal((await action(select.custom_id, {choice, owner: bob})).status, 403);
     assert.equal((await action(select.custom_id, {choice, flags: 0})).status, 400);
     assert.equal(edits.length, 0);
     const {reply: iron} = await action("ncme:lookup:h:30", {input: "iron"});
     const option = iron.data.components[0].components[0];
     await action(option.custom_id, {choice: [option.options[0].value]});
-    assert.match(display(await unpack(edits[0])), /1M.*Iron Ingot.*3 daily/s);
+    assert.match(display(await unpack(edits[0])), /30D.*Iron Ingot.*3 daily/s);
 });
 
 test("all four published rankings, correct metrics and empty category", async () => {
@@ -648,7 +652,7 @@ test("all four published rankings, correct metrics and empty category", async ()
     assert.match(display(await press(reply, "Top Losers")), /No qualifying/);
 });
 
-test("calculator matches website presets, nearest coin, denominations, limits and no valuation", async () => {
+test("calculator matches website presets, ceiling coin, denominations, limits and no valuation", async () => {
     const {iron} = toolsFixture();
     const {reply} = await action("ncme:calculator", {flags: 0});
     for (const n of [64,128,256,512,1728]) {
@@ -658,12 +662,12 @@ test("calculator matches website presets, nearest coin, denominations, limits an
     const modal = await press(reply, "Custom quantity");
     const quantity = async input => (await action(modal.data.custom_id, {input})).reply;
     const custom = await quantity("777");
-    assert.match(display(custom), /97.125 GN.*Blocks \*\*1\*\*.*Ingots \*\*1\*\*.*Nuggets \*\*7\*\*.*Coins \*\*1\*\*/);
+    assert.match(display(custom), /97.125 GN.*1 Gold Block.*1 Gold Ingot.*7 Gold Nuggets.*2 Gold Coins/);
     for (const bad of ["0","-1","1.2","1000000001","1e4",""]) {
         assert.match(display(await quantity(bad)), /whole quantity/);
     }
     iron.unit_price = 0.5;
-    assert.match(display(await quantity("1")), /Coins \*\*5\*\*/);
+    assert.match(display(await quantity("1")), /5 Gold Coins/);
     iron.unit_price = 1e12;
     assert.match(display(await quantity("1000000000")), /exceeds/);
     iron.unit_price = iron.stack_price = null;
@@ -691,6 +695,7 @@ test("selection paging respects 25 options, retains settings and isolates two us
     snapshot.items.push(...Array.from({ length: 28 }, (_, i) =>
         ({...iron, id: "ore" + i, name: "Ore " + i, unit_price: i + 1, stack_price: (i + 1) * 64})));
     snapshot.summary.registered_items = snapshot.items.length;
+    for (const item of snapshot.items) snapshot.period_valuations["7"][item.id] = item;
     const {reply: first} = await action("ncme:lookup:c:128", {input: "Ore"});
     const {reply: other} = await action("ncme:lookup:c:256", {input: "Ore", user: bob});
     assert.equal(first.data.components[0].components[0].options.length, 25);
@@ -698,7 +703,7 @@ test("selection paging respects 25 options, retains settings and isolates two us
     const picker = second.data.components[0].components[0];
     assert.equal(picker.options.length, 3);
     const {reply: quote} = await action(picker.custom_id, {choice: [picker.options[0].value]});
-    assert.match(display(quote), /Ore 25.*Quantity · 128.*3,328 GN/s);
+    assert.match(display(quote), /Ore 25.*7D per 64.*Quantity · 128.*3,328 GN/s);
     const bobPicker = other.data.components[0].components[0];
     const {reply: quote2} = await action(bobPicker.custom_id, {choice: [bobPicker.options[0].value], user: bob});
     assert.match(display(quote2), /Ore 0.*Quantity · 256.*256 GN/s);
@@ -715,5 +720,48 @@ test("period changes and extrema are not inferred when values are missing", asyn
     const picker = reply.data.components[0].components[0];
     await action(picker.custom_id, {choice: [picker.options[0].value]});
     const result = await unpack(edits[0]);
-    assert.match(display(result), /1M change · N\/A.*Range high · N\/A.*Range low · 5 GN/);
+    assert.match(display(result), /30D change · N\/A.*Range high · N\/A.*Range low · 5 Gold Nuggets · 5 GN/);
+});
+
+test("v2 periods preserve quantity, use fresh prices and round the final total only", async () => {
+    const {snapshot, iron} = toolsFixture();
+    const set = (days, stack) => {
+        snapshot.period_valuations[days][iron.id] = {
+            unit_price: stack === null ? null : stack / 64, stack_price: stack, price_change: null
+        };
+    };
+    set("30", 8.010549002873237);
+    set("7", 7.837343402864156);
+    set("1", null);
+    const {reply} = await action("ncme:calculator", {flags: 0});
+    assert.match(display(reply), /30D per 64 · 8 Gold Nuggets \+ 1 Gold Coin/);
+    assert.match(display(reply), /Updated <t:1797033600:R>/);
+    const weekly = await press(await press(reply, "128"), "7D");
+    assert.match(display(weekly), /7D per 64 · 7 Gold Nuggets \+ 8 Gold Coins.*Quantity · 128.*15.6747 GN/);
+    const modal = await press(weekly, "Custom quantity");
+    const custom = (await action(modal.data.custom_id, {input: "65"})).reply;
+    assert.match(display(custom), /7D per 64.*Quantity · 65/);
+    const missing = await press(custom, "1D");
+    assert.match(display(missing), /1D per 64 · N\/A.*Quantity · 65.*Estimated total · N\/A/);
+    set("7", 1/9);
+    const exact = await press(await press(missing, "7D"), "64");
+    assert.match(display(exact), /rounded up to a coin · 1 Gold Coin If paying/);
+    set("7", 1/9 + Number.EPSILON);
+    assert.match(display(await press(exact, "64")), /rounded up to a coin · 2 Gold Coins If paying/);
+    for (const id of ["ncme:amount:aaaaaaaa:0p30", "ncme:amount:aaaaaaaa:64p3",
+        "ncme:custom:aaaaaaaa:90", "ncme:qty:aaaaaaaa:64p90"]) {
+        assert.equal((await action(id)).status, 400);
+    }
+});
+
+test("rollout labels legacy data and rejects unknown snapshot contracts", async () => {
+    const {snapshot} = toolsFixture();
+    const view = async () => (await action("ncme:items", {flags: 0})).reply;
+    assert.match((await view()).data.embeds[0].footer.text, /VWAP/);
+    snapshot.valuation_days = 7;
+    assert.match(display(await view()), /temporarily unavailable/);
+    snapshot.version = 1;
+    assert.match((await view()).data.embeds[0].footer.text, /Legacy median/);
+    snapshot.version = 3;
+    assert.match(display(await view()), /temporarily unavailable/);
 });

@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 from market_input import InvalidMarket, load_market_data, read_json, require
 from pathlib import Path
 from datetime import datetime, timezone
-from statistics import median
+from math import ceil
 from collections import defaultdict
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 # =========================================
 # 1. CONFIGURATION
@@ -22,7 +22,7 @@ from decimal import Decimal, ROUND_HALF_UP
 SOURCE_FILE = Path("/tmp/market.json")
 OUTPUT_FILE = Path("data/market.json")
 
-VALUATION_DAYS = 7
+VALUATION_DAYS = 30
 VALUATION_PERIODS = (1, 7, 30)
 DEFAULT_STACK_SIZE = 64
 CURRENCY = "GN"
@@ -49,15 +49,9 @@ def coins_to_nuggets(coins):
 
 def currency_breakdown(nuggets):
 
-    total_coins = int(
-        nuggets_to_coins(nuggets).quantize(
-            Decimal("1"),
-            rounding=ROUND_HALF_UP
-        )
-    )
-
-    if total_coins < 0:
+    if nuggets < 0:
         raise ValueError("Currency cannot be negative")
+    total_coins = max(1, ceil(float(nuggets) * 9)) if nuggets else 0
 
     blocks, remainder = divmod(
         total_coins, COINS_PER_BLOCK
@@ -105,7 +99,7 @@ def calculate_trade_value(unit_price, quantity):
     if quantity < 0:
         raise ValueError("Quantity cannot be negative")
 
-    total_value = Decimal(str(unit_price)) * quantity
+    total_value = float(unit_price) * quantity
 
     return {
         "quantity": quantity,
@@ -175,354 +169,109 @@ def test_calculations():
 # 5. MARKET VALUATIONS
 # =========================================
 
-def build_market_valuations(data):
+class Trades:
+    """One completed-trade bucket, accumulated in upstream observation order."""
 
-    print("\n--- NCME MARKET VALUATIONS ---")
+    def __init__(self):
+        self.volume = self.count = 0
+        self.turnover = self.weighted_sum = 0.0
+        self.low = self.high = None
 
-    generated = data["generated"] / 1000
-    cutoff = generated - (VALUATION_DAYS * 86400)
+    def add(self, quantity, paid):
+        price = paid / quantity
+        # Mirror market.js stats() operations, including IEEE-754 coin boundaries.
+        self.weighted_sum += price * quantity
+        self.turnover += paid
+        self.volume += quantity
+        self.count += 1
+        self.low = price if self.low is None else min(self.low, price)
+        self.high = price if self.high is None else max(self.high, price)
 
-    prices = defaultdict(list)
-    volumes = defaultdict(int)
-    transactions = defaultdict(int)
-    turnover = defaultdict(Decimal)
+    @property
+    def unit_price(self):
+        return self.weighted_sum / self.volume if self.volume else None
 
-    for trade in data["trades"]:
-
-        timestamp = trade[0]
-        item = trade[1]
-        direction = trade[3]
-        quantity = trade[4]
-        total_price = trade[5]
-
-        if direction != "s":
-            continue
-
-        if timestamp < cutoff or timestamp > generated:
-            continue
-
-        if quantity <= 0 or total_price <= 0:
-            continue
-
-        unit_price = calculate_unit_price(
-            total_price,
-            quantity
-        )
-
-        prices[item].append(unit_price)
-        volumes[item] += quantity
-        transactions[item] += 1
-        turnover[item] += Decimal(str(total_price))
-
-    valuations = []
-
-    for item_id, item_name in data["items"].items():
-
-        item_prices = prices.get(item_id, [])
-
-        if item_prices:
-            unit_price = median(item_prices)
-            stack_price = calculate_stack_price(unit_price)
-        else:
-            unit_price = None
-            stack_price = None
-
-        valuations.append({
-            "id": item_id,
-            "name": item_name,
-            "unit_price": (
-                float(unit_price)
-                if unit_price is not None
-                else None
-            ),
-            "stack_price": (
-                float(stack_price)
-                if stack_price is not None
-                else None
-            ),
-            "reference_quantity": DEFAULT_STACK_SIZE,
-            "volume_7d": volumes[item_id],
-            "transactions_7d": transactions[item_id],
-            "turnover_7d": float(turnover[item_id])
-        })
-
-    active_items = [
-        item for item in valuations
-        if item["stack_price"] is not None
-    ]
-
-    print(f"Registered commodities: {len(valuations)}")
-    print(f"Commodities traded in 7 days: {len(active_items)}")
-
-    return valuations
-
+    def quote(self, previous):
+        unit = self.unit_price
+        return {
+            "unit_price": unit,
+            "stack_price": unit * DEFAULT_STACK_SIZE if unit is not None else None,
+            "transactions": self.count,
+            "volume": self.volume,
+            "turnover": self.turnover,
+            "price_change": calculate_price_change(unit, previous.unit_price)
+            if unit is not None and previous else None
+        }
 
 
 def build_period_valuations(data):
+    today = data["generated"] // 86_400_000
+    buckets = defaultdict(Trades)
+    for timestamp, item, _, _, quantity, paid in data["trades"]:
+        age = today - timestamp // 86400
+        for days in VALUATION_PERIODS:
+            if 0 <= age < 2 * days:
+                buckets[item, days, age >= days].add(quantity, paid)
 
-    print("\n--- NCME MULTI-PERIOD VALUATIONS ---")
-
-    generated = data["generated"] / 1000
-
-    results = {}
-
+    periods = {}
     for days in VALUATION_PERIODS:
+        values = {}
+        complete = data["since_day"] <= today - 2 * days + 1
+        for item in data["items"]:
+            current = buckets[item, days, False]
+            prior = buckets[item, days, True] if complete else None
+            quote = current.quote(prior)
+            if days == 7:
+                for key, attr in (("volume", "volume"), ("transaction", "count")):
+                    quote[key + "_change"] = calculate_price_change(
+                        getattr(current, attr), getattr(prior, attr)
+                    ) if prior else None
+                quote["previous_transactions"] = prior.count if prior else 0
+            values[item] = quote
+        periods[str(days)] = values
+    return periods
 
-        current_cutoff = generated - (days * 86400)
-        previous_cutoff = generated - (days * 2 * 86400)
 
-        current_prices = defaultdict(list)
-        previous_prices = defaultdict(list)
-
-        for trade in data["trades"]:
-
-            timestamp = trade[0]
-            item = trade[1]
-            direction = trade[3]
-            quantity = trade[4]
-            total_price = trade[5]
-
-            if direction != "s":
-                continue
-
-            if quantity <= 0 or total_price <= 0:
-                continue
-
-            if timestamp > generated:
-                continue
-
-            unit_price = calculate_unit_price(
-                total_price, quantity
-            )
-
-            if timestamp >= current_cutoff:
-
-                current_prices[item].append(unit_price)
-
-            elif timestamp >= previous_cutoff:
-
-                previous_prices[item].append(unit_price)
-
-        period_items = {}
-
-        for item_id in data["items"]:
-
-            current = current_prices[item_id]
-            previous = previous_prices[item_id]
-
-            current_price = (
-                float(median(current)) if current else None
-            )
-
-            previous_price = (
-                float(median(previous)) if previous else None
-            )
-
-            stack_price = (
-                float(calculate_stack_price(current_price))
-                if current_price is not None else None
-            )
-
-            price_change = None
-
-            if days != 30 and current_price is not None:
-
-                price_change = calculate_price_change(
-                    current_price, previous_price
-                )
-
-            period_items[item_id] = {
-                "unit_price": current_price,
-                "stack_price": stack_price,
-                "price_change": price_change,
-                "transactions": len(current)
-            }
-
-        results[str(days)] = period_items
-
-        active = sum(
-            1 for item in period_items.values()
-            if item["unit_price"] is not None
-        )
-
-        print(f"{days}D: {active} active commodities")
-
-    return results
-
+def build_market_valuations(data, periods):
+    valuations = []
+    for item, name in data["items"].items():
+        primary = periods[str(VALUATION_DAYS)][item]
+        week = periods["7"][item]
+        valuations.append({
+            "id": item, "name": name, "reference_quantity": DEFAULT_STACK_SIZE,
+            "unit_price": primary["unit_price"], "stack_price": primary["stack_price"],
+            **{key + "_7d": week[key] for key in (
+                "transactions", "volume", "turnover", "price_change",
+                "volume_change", "transaction_change")}
+        })
+    return valuations
 
 
 def build_price_history(data):
-
-    print("\n--- NCME HISTORICAL PRICE ENGINE ---")
-
-    daily_prices = defaultdict(
-        lambda: defaultdict(list)
-    )
-
-    daily_volumes = defaultdict(
-        lambda: defaultdict(int)
-    )
-
-    daily_transactions = defaultdict(
-        lambda: defaultdict(int)
-    )
-
-    generated = data["generated"] / 1000
-
-    for trade in data["trades"]:
-
-        timestamp = trade[0]
-        item = trade[1]
-        direction = trade[3]
-        quantity = trade[4]
-        total_price = trade[5]
-
-        if direction != "s":
-            continue
-
-        if quantity <= 0 or total_price <= 0:
-            continue
-
-        if timestamp > generated:
-            continue
-
-        date = datetime.fromtimestamp(
-            timestamp,
-            tz=timezone.utc
-        ).strftime("%Y-%m-%d")
-
-        unit_price = calculate_unit_price(
-            total_price,
-            quantity
-        )
-
-        daily_prices[item][date].append(unit_price)
-
-        daily_volumes[item][date] += quantity
-
-        daily_transactions[item][date] += 1
-
-    history = {}
-
-    for item_id in data["items"]:
-
-        records = []
-
-        for date in sorted(daily_prices[item_id]):
-
-            prices = daily_prices[item_id][date]
-
-            median_price = median(prices)
-
-            records.append({
-                "date": date,
-                "price": float(
-                    calculate_stack_price(median_price)
-                ),
-                "low": float(
-                    calculate_stack_price(min(prices))
-                ),
-                "high": float(
-                    calculate_stack_price(max(prices))
-                ),
-                "volume": daily_volumes[item_id][date],
-                "transactions":
-                    daily_transactions[item_id][date]
-            })
-
-        history[item_id] = records
-
-    total_points = sum(
-        len(records)
-        for records in history.values()
-    )
-
-    print(f"Historical price points: {total_points}")
-
-    return history
+    daily = defaultdict(lambda: defaultdict(Trades))
+    for timestamp, item, _, _, quantity, paid in data["trades"]:
+        day = datetime.fromtimestamp(timestamp, timezone.utc).date().isoformat()
+        daily[item][day].add(quantity, paid)
+    return {
+        item: [{
+            "date": day,
+            "price": bucket.unit_price * DEFAULT_STACK_SIZE,
+            "low": bucket.low * DEFAULT_STACK_SIZE,
+            "high": bucket.high * DEFAULT_STACK_SIZE,
+            "volume": bucket.volume,
+            "transactions": bucket.count,
+            "turnover": bucket.turnover
+        } for day, bucket in sorted(daily[item].items())]
+        for item in data["items"]
+    }
 
 
-
-
-def build_market_trends(data, valuations):
-
-    print("\n--- NCME MARKET TRENDS ---")
-
-    generated = data["generated"] / 1000
-
-    current_cutoff = generated - (7 * 86400)
-    previous_cutoff = generated - (14 * 86400)
-
-    previous_prices = defaultdict(list)
-    previous_volumes = defaultdict(int)
-    previous_transactions = defaultdict(int)
-
-    for trade in data["trades"]:
-
-        timestamp = trade[0]
-        item = trade[1]
-        direction = trade[3]
-        quantity = trade[4]
-        total_price = trade[5]
-
-        if direction != "s":
-            continue
-
-        if quantity <= 0 or total_price <= 0:
-            continue
-
-        if not previous_cutoff <= timestamp < current_cutoff:
-            continue
-
-        unit_price = calculate_unit_price(
-            total_price,
-            quantity
-        )
-
-        previous_prices[item].append(unit_price)
-        previous_volumes[item] += quantity
-        previous_transactions[item] += 1
-
-    for item in valuations:
-
-        item_id = item["id"]
-
-        old_prices = previous_prices[item_id]
-
-        previous_price = (
-            float(median(old_prices))
-            if old_prices
-            else None
-        )
-
-        current_price = item["unit_price"]
-
-        item["price_change_7d"] = (
-            calculate_price_change(
-                current_price,
-                previous_price
-            )
-            if current_price is not None
-            else None
-        )
-
-        item["volume_change_7d"] = (
-            calculate_price_change(
-                item["volume_7d"],
-                previous_volumes[item_id]
-            )
-        )
-
-        item["transaction_change_7d"] = (
-            calculate_price_change(
-                item["transactions_7d"],
-                previous_transactions[item_id]
-            )
-        )
-
+def build_market_trends(periods, valuations):
+    week = periods["7"]
     active_items = [
-        item for item in valuations
-        if item["unit_price"] is not None
+        dict(item, unit_price=week[item["id"]]["unit_price"],
+             stack_price=week[item["id"]]["stack_price"])
+        for item in valuations if item["transactions_7d"]
     ]
 
     # Require at least 5 transactions in both
@@ -531,7 +280,7 @@ def build_market_trends(data, valuations):
     comparable_items = [
         item for item in active_items
         if item["transactions_7d"] >= 5
-        and previous_transactions[item["id"]] >= 5
+        and week[item["id"]]["previous_transactions"] >= 5
         and item["price_change_7d"] is not None
     ]
 
@@ -584,11 +333,11 @@ def export_market_data(data, valuations, history, trends, period_valuations):
 
     active_items = [
         item for item in valuations
-        if item["unit_price"] is not None
+        if item["transactions_7d"]
     ]
 
     market = {
-        "version": 1,
+        "version": 2,
 
         "source": "Settlers Market",
 
@@ -601,9 +350,9 @@ def export_market_data(data, valuations, history, trends, period_valuations):
         "valuation_days": VALUATION_DAYS,
 
         "methodology": {
-            "valuation": "7-day median unit price",
-            "transaction_side": "sell",
-            "history": "Daily median unit price",
+            "valuation": "30 UTC calendar days, completed-trade VWAP",
+            "transaction_side": "both",
+            "history": "Daily VWAP",
             "timezone": "UTC",
             "trend_comparison": "7 days vs previous 7 days",
             "minimum_trend_transactions": 5
@@ -694,13 +443,12 @@ def main():
     data = load_market_data(Path(os.environ.get("NCME_SOURCE", SOURCE_FILE)),
                             Path(previous) if previous else None)
 
-    valuations = build_market_valuations(data)
-
     period_valuations = build_period_valuations(data)
 
+    valuations = build_market_valuations(data, period_valuations)
     history = build_price_history(data)
 
-    trends = build_market_trends(data, valuations)
+    trends = build_market_trends(period_valuations, valuations)
 
     export_market_data(
         data,

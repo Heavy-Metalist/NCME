@@ -1,6 +1,58 @@
 # NCME
 Commodity market analytics platform for New Constance
 
+## Market prices and freshness
+
+The public NCME v2 snapshot uses completed trades in both directions. Each
+payment is a total in gold nuggets. For the [Settlers market](https://wiki.settlers-mc.org/market.html)
+sales average, weight each unit price by the item count, divide the sum by
+total volume, then multiply by 64. The engine mirrors the official JavaScript
+operation order in source order for coin-boundary parity. Turnover sums
+actual payments. Daily history includes VWAP, observed low and high per 64,
+quantity, transaction count and turnover. Empty periods have null prices
+(N/A). Listings never supply valuations.
+
+- 1D includes today since 00:00 UTC. 7D and 30D include today and the
+  previous six or 29 UTC dates, up to the source generation time.
+- The primary item quote and both clients default to 30D. Each period
+  has its own unit and stack quote in `period_valuations`. Changes compare
+  the preceding equal-length UTC window. If the feed starts too late or
+  either price is absent, price change is unavailable.
+- The overview activity totals, every `_7d` metric and all ranking quotes
+  remain seven-day figures. Percentage rankings require five trades in
+  each week. The four initial charts use seven-day transaction counts.
+- Compact payments omit zero units. One Gold Block (GB) equals 9 Gold
+  Ingots (GI), 81 Gold Nuggets (GN) or 729 Gold Coins (GC). Payable amounts
+  use `Math.max(1, Math.ceil(unitPrice * quantity * 9))` for positive quotes
+  and quantities. Only the final payment rounds. Price sorting, percentages,
+  charts and calculator inputs use numeric values before display rounding.
+  The optional nuggets-only payment rounds the payable coin count up to a
+  multiple of nine.
+
+The website reads only the published snapshot on load and every five minutes
+while visible. A restored or newly visible page checks immediately if overdue.
+The source time and age describe the published observation. The next local
+check time does not promise a new publication. Failed checks preserve the last
+valid data in memory. Discord reads Pages for each market view.
+
+## Compatible release order
+
+1. After release approval, deploy the [dual-version Worker](discord-worker/README.md)
+   first and verify the legacy median label against the existing v1 snapshot.
+   The permanent dashboard and configuration stay unchanged.
+2. Publish the site and v2 JSON together using the existing manual workflow.
+   The old Worker rejects v2, so publishing Pages first interrupts Discord.
+   Already open pre-upgrade tabs need a one-time reload to adopt the new UI.
+3. Check the VWAP label, source timestamp, 30D default, 7D trends and one
+   calculator quote on both clients. For rollback restore the matching
+   v1 site and JSON together before reverting the Worker. Keep the dual-version
+   Worker until v2 responses have cleared from caches.
+
+Run `python -m unittest discover -s tests -v` and
+`node --test discord-worker/worker.test.mjs`. Serve the repository locally
+with `python -m http.server --bind 127.0.0.1` and open
+`/tests/browser.html` for mocked refresh and chart regressions.
+
 ## Commodity icons
 
 The original pixel artwork in [items.svg](assets/items.svg) and its palette
@@ -48,9 +100,9 @@ Run `python market_engine.py`. Keep both inputs outside the website.
 Only the validated aggregate export replaces `data/market.json`.
 
 A snapshot may be up to six hours old or five minutes ahead of UTC. Require
-at least 10 items, 20 trades, 10 historical rows, a shop list and a sale
-in the last seven days. Reject a generation time older than the deployed
-snapshot or a drop exceeding 80% in item, trade or seven-day sale counts.
+at least 10 items, 20 trades, 10 historical rows, a shop list and a completed trade
+in the last seven UTC days. Reject a generation time older than the deployed
+snapshot or a drop exceeding 80% in item, trade or seven-day trade counts.
 These are feed health checks. A market reset or upstream format change
 may require review. If the deployed baseline is unavailable, restore access
 and retry the manual sync.
