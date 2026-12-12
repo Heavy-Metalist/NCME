@@ -1,4 +1,4 @@
-// Stateless Discord interaction endpoint. Only the local publisher writes messages.
+// Stateless Discord interaction endpoint. Only the local publisher writes public messages.
 const MARKET = "https://heavy-metalist.github.io/NCME/data/market.json";
 const MAX_INTERACTION = 256 * 1024;
 const MAX_MARKET = 4 * 1024 * 1024;
@@ -21,11 +21,51 @@ export function dashboard() {
     };
 }
 
-function ephemeral(content) {
-    return Response.json({
-        type: 4,
-        data: { content, flags: 64, allowed_mentions: { parse: [] } }
-    });
+const EPHEMERAL = 64;
+const CLOSE = "ncme:session:close";
+const privateId = id => `ncme:session:${id.slice("ncme:".length)}`;
+
+function sessionReply(content, selected, update) {
+    const controls = buttons.map(([id, label]) => ({
+        type: 2, style: id === selected ? 1 : 2, custom_id: privateId(id), label
+    }));
+    controls.push({ type: 2, style: 4, custom_id: CLOSE, label: "Close Session" });
+
+    const data = { content, components: [{ type: 1, components: controls }], allowed_mentions: { parse: [] } };
+    // UPDATE_MESSAGE inherits the source message's visibility.
+    if (!update) data.flags = EPHEMERAL;
+    return Response.json({ type: update ? 7 : 4, data });
+}
+
+async function handleButton(interaction) {
+    const { message, data, member } = interaction;
+    const flags = message.flags ?? 0;
+    if (!Number.isSafeInteger(flags) || flags < 0) return reject(400);
+    const update = (flags & EPHEMERAL) !== 0;
+
+    // Only signed ephemeral source messages can reach either type 7 response.
+    // Discord scopes them to one viewer. Check origin metadata when supplied.
+    if (update) {
+        const owner = message.interaction_metadata?.user?.id ?? message.interaction?.user?.id;
+        if (owner !== undefined && owner !== member?.user?.id) return reject(403);
+        if (data.custom_id === CLOSE) {
+            return Response.json({
+                type: 7,
+                data: { content: "Session closed.", components: [], allowed_mentions: { parse: [] } }
+            });
+        }
+    }
+
+    const button = buttons.find(([id]) => (update ? privateId(id) : id) === data.custom_id);
+    if (!button) return reject(400);
+    const [id, label, describe] = button;
+    let content;
+    try {
+        content = `**${label}**\n${describe(await marketSummary())}`;
+    } catch {
+        content = "Market data is temporarily unavailable. Please try again later.";
+    }
+    return sessionReply(content, id, update);
 }
 
 function reject(status) {
@@ -143,13 +183,6 @@ export default {
             || interaction.channel_id !== channel || interaction.message?.author?.id !== app) {
             return reject(403);
         }
-        const button = buttons.find(([id]) => id === interaction.data.custom_id);
-        if (!button) return reject(400);
-        try {
-            const [, label, describe] = button;
-            return ephemeral(`**${label}**\n${describe(await marketSummary())}`);
-        } catch {
-            return ephemeral("Market data is temporarily unavailable. Please try again later.");
-        }
+        return handleButton(interaction);
     }
 };
