@@ -128,7 +128,7 @@ function validListingAverages(listings) {
         && Object.values(listings).every(entry => entry && typeof entry === "object"
             && !Array.isArray(entry) && Object.keys(entry).length > 0
             && Object.entries(entry).every(([key, value]) => (key === "ask" || key === "bid")
-                && Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER));
+                && Number.isFinite(value) && value > 0 && value * 64 * 9 <= Number.MAX_SAFE_INTEGER));
 }
 
 // The selected side is the customer's. Never fall through to the opposite side.
@@ -510,8 +510,10 @@ function handleInteraction(interaction, ctx) {
         || data.custom_id.length > 100) return reject(400);
     const update = (flags & EPHEMERAL) !== 0;
     if (update) {
-        const owner = message.interaction_metadata?.user?.id ?? message.interaction?.user?.id;
-        if (owner !== undefined && owner !== member?.user?.id) return reject(403);
+        // Discord may omit owner metadata. Check every supplied representation.
+        for (const meta of [message.interaction_metadata, message.interaction]) {
+            if (meta !== undefined && meta?.user?.id !== member.user.id) return reject(403);
+        }
         if (interaction.type === 5 || data.component_type === 3) return toolAction(interaction, ctx);
         if (data.custom_id === MENU) return sessionReply(card("Welcome to NCME",
             "Review daily prices, browse commodities, compare market activity or calculate a payment."), null, true);
@@ -588,6 +590,100 @@ async function verifiedBody(request, keyHex) {
     return await crypto.subtle.verify("Ed25519", key, hexBytes(signature), signed) ? raw : null;
 }
 
+// Shared v2 contract. Kept inline for standalone Worker deployment, checked in CI.
+function validateV2(data) {
+    const count = n => Number.isSafeInteger(n) && n >= 0;
+    const value = n => Number.isFinite(n) && n >= 0 && n * 9 <= Number.MAX_SAFE_INTEGER;
+    const change = n => n === null || (Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER);
+    const near = (a, b) => Math.abs(a - b) <= 1e-10 * Math.max(Math.abs(a), Math.abs(b));
+    const validQuote = q => q && (q.unit_price === null ? q.stack_price === null
+        : value(q.stack_price) && q.unit_price > 0 && Number.isFinite(q.unit_price)
+            && q.stack_price === q.unit_price * 64);
+    const validTotals = (quantity, transactions, turnover, unit) =>
+        count(quantity) && count(transactions) && quantity >= transactions && value(turnover)
+        && (transactions === 0 ? quantity === 0 && turnover === 0 && unit === null
+            : turnover > 0 && near(turnover / quantity, unit));
+    const fail = () => { throw new Error("Invalid market snapshot"); };
+    const s = data?.summary;
+    if (data?.version !== 2 || data.currency !== "GN" || data.reference_quantity !== 64
+        || data.valuation_days !== 30 || !count(data.generated) || data.generated < Date.UTC(2009, 0)
+        || data.generated > Date.now() + 300000 || !Array.isArray(data.items)
+        || !data.items.length || data.items.length > 10000 || s?.registered_items !== data.items.length
+        || !count(s.total_transactions) || !count(s.historical_points) || !count(s.volume_7d)
+        || !count(s.transactions_7d) || !value(s.turnover_7d)) fail();
+
+    const catalog = new Map();
+    const periods = data.period_valuations;
+    const listings = data.listing_averages;
+    const windows = listings === undefined ? ["1", "7", "30"] : ["1", "7", "30", "90", "all"];
+    const today = new Date(data.generated).toISOString().slice(0, 10);
+    let active = 0, points = 0, trades = 0, volume = 0, transactions = 0, turnover = 0;
+    for (const item of data.items) {
+        const id = item?.id;
+        if (typeof id !== "string" || !id.length || id.length > 512 || catalog.has(id)
+            || typeof item.name !== "string" || !item.name.trim() || item.name.length > 100
+            || !change(item.volume_change_7d) || !change(item.transaction_change_7d ?? null)
+            || (item.reference_quantity !== undefined && item.reference_quantity !== 64)
+            || !validQuote(item) || !change(item.price_change_7d)) fail();
+        catalog.set(id, item);
+        for (const period of windows) {
+            const q = periods?.[period]?.[id];
+            if (!validQuote(q) || !change(q.price_change)
+                || !validTotals(q.volume, q.transactions, q.turnover, q.unit_price)) fail();
+        }
+        const week = periods["7"][id];
+        if (item.unit_price !== periods["30"][id].unit_price
+            || week.transactions !== item.transactions_7d || week.volume !== item.volume_7d
+            || week.turnover !== item.turnover_7d || week.price_change !== item.price_change_7d) fail();
+        if (week.transactions) active++;
+        volume += week.volume;
+        transactions += week.transactions;
+        turnover += week.turnover;
+        const records = data.history?.[id];
+        if (!Array.isArray(records)) fail();
+        let previous = "";
+        for (const r of records) {
+            if (typeof r?.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)
+                || r.date <= previous || r.date > today || r.date < "2009-01-01"
+                || !Number.isFinite(Date.parse(r.date)) || new Date(r.date).toISOString().slice(0, 10) !== r.date
+                || !value(r.price) || r.price <= 0 || !r.transactions
+                || !validTotals(r.volume, r.transactions, r.turnover, r.price / 64)) fail();
+            // The upstream IEEE-754 weighted sum can differ by a few ulps from an extremum.
+            for (const n of [r.low, r.high]) if (n != null && (!value(n) || !n)) fail();
+            if ((r.low != null && r.low > r.price && !near(r.low, r.price))
+                || (r.high != null && r.high < r.price && !near(r.high, r.price))
+                || (r.low != null && r.high != null && r.low > r.high)) fail();
+            previous = r.date;
+            points++;
+            trades += r.transactions;
+        }
+    }
+    if (active !== s.active_items_7d || points !== s.historical_points || trades !== s.total_transactions
+        || volume !== s.volume_7d || transactions !== s.transactions_7d || !near(turnover, s.turnover_7d)) fail();
+    for (const map of [data.history, ...windows.map(key => periods[key])]) {
+        if (Array.isArray(map) || Object.keys(map).length !== catalog.size) fail();
+    }
+    if (listings !== undefined && (!validListingAverages(listings)
+        || Object.keys(listings).some(id => !catalog.has(id)))) fail();
+    for (const key of ["most_traded", "rising_demand", "top_gainers", "top_losers"]) {
+        const list = data.trends?.[key];
+        if (!Array.isArray(list) || list.length > 10) fail();
+        const seen = new Set();
+        for (const entry of list) {
+            const canonical = catalog.get(entry?.id);
+            if (!canonical || seen.has(entry.id) || entry.name !== canonical.name
+                || !validQuote(entry) || entry.unit_price !== periods["7"][entry.id].unit_price
+                || entry.transactions_7d !== canonical.transactions_7d
+                || entry.volume_7d !== canonical.volume_7d || entry.turnover_7d !== canonical.turnover_7d
+                || entry.transaction_change_7d !== canonical.transaction_change_7d
+                || entry.price_change_7d !== canonical.price_change_7d
+                || !change(entry.volume_change_7d) || entry.volume_change_7d !== canonical.volume_change_7d) fail();
+            seen.add(entry.id);
+        }
+    }
+}
+// End shared v2 contract.
+
 async function fetchMarket() {
     // Leave time for Discord's three-second acknowledgement deadline.
     const controller = new AbortController();
@@ -598,16 +694,21 @@ async function fetchMarket() {
         const response = await fetch(MARKET, { cache: "no-store", redirect: "manual", signal: controller.signal });
         if (!response.ok || response.redirected) throw new Error();
         const data = parseJSON(await readBytes(response, MAX_MARKET));
+        if (data?.version === 2) {
+            validateV2(data);
+            return data;
+        }
         const s = data?.summary;
         const counts = [s?.registered_items, s?.active_items_7d, s?.historical_points];
-        const supported = data?.version === 1 || (data?.version === 2 && data.valuation_days === 30
-            && Number.isSafeInteger(data.generated) && data.generated > 0 && data.generated < 1e13);
-        if (data?.listing_averages !== undefined && (data.version !== 2
-            || !validListingAverages(data.listing_averages))) throw new Error();
+        // Sales-only legacy v1 has no listing quotes or period turnover.
+        const supported = data?.version === 1 && data.listing_averages === undefined
+            && Number.isSafeInteger(data.generated) && data.generated > 0 && data.generated <= Date.now() + 300000;
         if (!supported || data.currency !== "GN" || data.reference_quantity !== 64
             || !counts.every(value => Number.isSafeInteger(value) && value >= 0)
             || !Array.isArray(data.items) || !data.items.length || s.registered_items !== data.items.length
-            || s.active_items_7d > s.registered_items) throw new Error();
+            || s.active_items_7d > s.registered_items
+            || data.items.some(item => typeof item?.id !== "string" || !item.id || item.id.length > 512)
+            || new Set(data.items.map(item => item.id)).size !== data.items.length) throw new Error();
         return data;
     } finally {
         clearTimeout(timer);
@@ -648,7 +749,7 @@ export default {
         const isComponent = interaction?.type === 3 && [2, 3].includes(interaction.data?.component_type);
         const isModal = interaction?.type === 5 && typeof interaction.data?.custom_id === "string";
         if (!isComponent && !isModal) return reject(400);
-        if (interaction.application_id !== app || interaction.guild_id !== guild
+        if (!validId(interaction.member?.user?.id) || interaction.application_id !== app || interaction.guild_id !== guild
             || interaction.channel_id !== channel || interaction.message?.author?.id !== app) {
             return reject(403);
         }

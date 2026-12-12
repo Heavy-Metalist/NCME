@@ -34,10 +34,10 @@ class PublicationTests(unittest.TestCase):
     def test_workflow_gates(self):
         self.assertIn("  workflow_dispatch:", WORKFLOW)
         self.assertIn("    - cron: '7,22,37,52 * * * *'", WORKFLOW)
-        self.assertIn("    if: github.event_name == 'workflow_dispatch'\n", WORKFLOW)
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'\n", WORKFLOW)
         self.assertIn("  group: ncme-market-sync\n  cancel-in-progress: false", WORKFLOW)
         self.assertIn("      publish: ${{ steps.market.outputs.publish }}", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("if: steps.market.outputs.publish == 'true'"), 3)
+        self.assertEqual(WORKFLOW.count("if: steps.market.outputs.publish == 'true'"), 2)
         self.assertIn("    needs: sync-market\n    if: needs.sync-market.outputs.publish == 'true'", WORKFLOW)
         self.assertNotIn("contents: write", WORKFLOW)
 

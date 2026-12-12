@@ -1,3 +1,4 @@
+import "../tests/snapshot.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker, { dashboard } from "./worker.mjs";
@@ -13,6 +14,7 @@ const env = {
 };
 const { DISCORD_APPLICATION_ID: app, DISCORD_GUILD_ID: guild, DISCORD_CHANNEL_ID: channel } = env;
 const interaction = {
+    member: {user: {id: "200000000000000001"}},
     type: 3, application_id: app, channel_id: channel, guild_id: guild,
     message: { author: { id: app } },
     data: { component_type: 2, custom_id: "ncme:history" }
@@ -183,19 +185,26 @@ test("local publisher verifies target and creates or edits one permanent message
     const local = {...env, DISCORD_BOT_TOKEN: crypto.randomUUID()};
     let targetGuild = guild;
     let author = app;
+    let override = {};
     const writes = [];
     globalThis.fetch = async (url, init) => {
         assert.equal(init.redirect, "error");
         assert.ok(url.startsWith("https://discord.com/api/v10/"));
         if (url.endsWith("/users/@me")) return Response.json({id: app, bot: true});
         if (url.endsWith("/channels/" + channel)) return Response.json({id: channel, guild_id: targetGuild, type: 0});
-        if (init.method === "GET") return Response.json({author: {id: author}, channel_id: channel});
+        if (init.method === "GET") return Response.json({...dashboard(), id, type: 0,
+            author: {id: author, bot: true}, channel_id: channel, ...override});
         assert.deepEqual(JSON.parse(init.body), dashboard());
         writes.push([init.method, url]);
         return Response.json({});
     };
     await publish(local);
     await publish(local, id);
+    for (override of [{content: "Other message"}, {components: []}, {id: channel},
+        {webhook_id: app}, {components: [{type: 1, components: dashboard().components[0].components.reverse()}]}]) {
+        await assert.rejects(publish(local, id));
+    }
+    override = {};
     author = guild;
     await assert.rejects(publish(local, id));
     targetGuild = channel;
@@ -513,7 +522,7 @@ function toolsFixture() {
     };
     const edits = [];
     globalThis.fetch = async (url, init) => {
-        if (url === "https://heavy-metalist.github.io/NCME/data/market.json") return Response.json(snapshot);
+        if (url === "https://heavy-metalist.github.io/NCME/data/market.json") return Response.json(snapshotFixture(snapshot));
         edits.push({url, init});
         return Response.json({});
     };
@@ -640,6 +649,7 @@ test("search, select and preserve chart range or calculator quantity in independ
 
 test("all four published rankings, correct metrics and empty category", async () => {
     const {snapshot} = toolsFixture();
+    snapshot.period_valuations["7"]["minecraft:iron_ingot"].price_change = 5.88;
     const {reply} = await action("ncme:trending", {flags: 0});
     assert.match(display(reply), /1.  Iron Ingot.*20 trades.*2.  Coal.*10 trades/);
     for (const [label, expected] of [["Rising Trading Volume", /25.00% volume/],
@@ -667,8 +677,10 @@ test("calculator matches website presets, ceiling coin, denominations, limits an
         assert.match(display(await quantity(bad)), /whole quantity/);
     }
     iron.unit_price = 0.5;
+    iron.stack_price = 32;
     assert.match(display(await quantity("1")), /5 Gold Coins/);
     iron.unit_price = 1e12;
+    iron.stack_price = 64e12;
     assert.match(display(await quantity("1000000000")), /exceeds/);
     iron.unit_price = iron.stack_price = null;
     assert.match(display(await quantity("10")), /No recent trades.*N\/A/s);
@@ -813,5 +825,39 @@ test("malformed listing aggregates fail privately and never display upstream tex
         const {reply} = await action("ncme:items", {flags: 0});
         assert.match(display(reply), /temporarily unavailable/);
         limits(reply);
+    }
+});
+
+test("valid guild member is mandatory and all supplied owners must agree", async () => {
+    for (const member of [undefined, {}, {user: {id: 123}}, {user: {id: "bad"}}]) {
+        assert.equal((await worker.fetch(await signed({...interaction, member}), env)).status, 403);
+    }
+    for (const message of [
+        {...privateMessage(alice), interaction: {user: {id: bob}}},
+        {flags: 64, interaction_metadata: {}}, {flags: 64, interaction: {user: {id: ""}}}
+    ]) assert.equal((await click("ncme:session:items", alice, message)).status, 403);
+    assert.deepEqual(calls, []);
+    assert.equal((await click("ncme:session:items", alice, {flags: 64})).status, 200);
+});
+
+test("inconsistent published v2 values fail before any private market rendering", async () => {
+    const {snapshot, iron} = toolsFixture();
+    for (const mutate of [
+        d => d.items.push(d.items[0]),
+        d => d.period_valuations["30"][iron.id].stack_price++,
+        d => d.summary.transactions_7d++,
+        d => d.history[iron.id][0].low = 20,
+        d => d.history[iron.id].reverse(),
+        d => d.trends.most_traded[0].id = "foreign",
+        d => d.trends.most_traded[0].volume_7d++,
+        d => d.generated = Date.now() + 600000,
+        d => d.period_valuations["7"][iron.id].volume = Number.MAX_SAFE_INTEGER + 1
+    ]) {
+        const data = snapshotFixture(snapshot);
+        mutate(data);
+        globalThis.fetch = async () => Response.json(data);
+        const {reply} = await action("ncme:calculator", {flags: 0});
+        assert.match(display(reply), /temporarily unavailable/);
+        assert.equal(reply.data.flags, 64);
     }
 });

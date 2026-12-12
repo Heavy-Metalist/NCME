@@ -11,10 +11,7 @@ on:
   schedule:
     - cron: '7,22,37,52 * * * *'
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: ncme-market-sync
@@ -22,8 +19,10 @@ concurrency:
 
 jobs:
   sync-market:
-    # Remove this guard only after Settlers approves automated collection.
-    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    # Keep manual-only collection pending approval. Always restrict to main.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     outputs:
       publish: ${{ steps.market.outputs.publish }}
     runs-on: ubuntu-latest
@@ -31,10 +30,12 @@ jobs:
 
     steps:
       - name: Checkout NCME repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -64,25 +65,18 @@ jobs:
 
       - name: Prepare NCME website
         if: steps.market.outputs.publish == 'true'
-        run: |
-          mkdir -p _site/data
-          cp index.html _site/
-          cp style.css _site/
-          cp app.js _site/
-          cp -R assets _site/
-          cp data/market.json _site/data/
-
-      - name: Configure GitHub Pages
-        if: steps.market.outputs.publish == 'true'
-        uses: actions/configure-pages@v5
+        run: python stage_site.py
 
       - name: Upload NCME website
         if: steps.market.outputs.publish == 'true'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: "_site"
 
   deploy:
+    permissions:
+      pages: write
+      id-token: write
     needs: sync-market
     if: needs.sync-market.outputs.publish == 'true'
     runs-on: ubuntu-latest
@@ -94,4 +88,4 @@ jobs:
     steps:
       - name: Deploy NCME website
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
