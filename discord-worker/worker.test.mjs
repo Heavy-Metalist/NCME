@@ -112,6 +112,42 @@ test("all permanent dashboard buttons return ephemeral, mention-free, URL-free s
     assert.deepEqual(calls, Array(4).fill("https://heavy-metalist.github.io/NCME/data/market.json"));
 });
 
+test("Workers without fetch_redirect_error accept the published NCME v1 shape", async () => {
+    const snapshot = {
+        version: 1, currency: "GN", reference_quantity: 64,
+        summary: { registered_items: 218, active_items_7d: 81, historical_points: 1023 },
+        items: Array.from({ length: 218 }, () => ({}))
+    };
+    globalThis.fetch = async (url, init) => {
+        // Node accepts redirect: "error" even when the Workers runtime does not.
+        if (init.redirect !== "manual") throw new TypeError("Unsupported or unsafe redirect mode");
+        calls.push(url);
+        return Response.json(snapshot);
+    };
+    const expected = ["1023 daily", "218 registered", "81 commodities", "GN per 64"];
+    for (const [index, button] of dashboard().components[0].components.entries()) {
+        const request = await signed({...interaction, data: {component_type: 2, custom_id: button.custom_id}});
+        const reply = await (await worker.fetch(request, env)).json();
+        assert.ok(reply.data.content.includes(expected[index]));
+        assert.equal(reply.data.flags, 64);
+    }
+    assert.deepEqual(calls, Array(4).fill("https://heavy-metalist.github.io/NCME/data/market.json"));
+});
+
+test("reject redirects even with a valid market body and never request Location", async () => {
+    for (const status of [301, 302, 303, 307, 308]) {
+        calls = [];
+        globalThis.fetch = async (url, init) => {
+            calls.push([url, init.redirect]);
+            return Response.json(market, {status, headers: {Location: "https://example.invalid"}});
+        };
+        const reply = await (await worker.fetch(await signed(interaction), env)).json();
+        assert.deepEqual(calls, [["https://heavy-metalist.github.io/NCME/data/market.json", "manual"]]);
+        assert.equal(reply.data.flags, 64);
+        assert.equal(reply.data.content, "Market data is temporarily unavailable. Please try again later.");
+    }
+});
+
 test("unsafe or unavailable data only produces a private generic error", async () => {
     for (const respond of [
         () => { throw new Error("sensitive diagnostic"); },
@@ -124,7 +160,7 @@ test("unsafe or unavailable data only produces a private generic error", async (
         let options;
         globalThis.fetch = async (_, init) => { options = init; return respond(); };
         const reply = await (await worker.fetch(await signed(interaction), env)).json();
-        assert.equal(options.redirect, "error");
+        assert.equal(options.redirect, "manual");
         assert.ok(options.signal instanceof AbortSignal);
         assert.equal(reply.data.flags, 64);
         assert.deepEqual(reply.data.allowed_mentions, {parse: []});

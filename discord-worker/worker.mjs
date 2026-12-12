@@ -90,7 +90,9 @@ async function marketSummary() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1500);
     try {
-        const response = await fetch(MARKET, { redirect: "error", signal: controller.signal });
+        // Workers can reject "error" before fetching. "manual" never follows
+        // Location, and the success check below rejects every 3xx response.
+        const response = await fetch(MARKET, { redirect: "manual", signal: controller.signal });
         if (!response.ok || response.redirected) throw new Error();
         const data = parseJSON(await readBytes(response, MAX_MARKET));
         const s = data?.summary;
