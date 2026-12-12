@@ -1,4 +1,4 @@
-# NCME Discord Worker · Phase 2B
+# NCME Discord market application
 
 Deploy **only `worker.mjs`** to the existing `ncme-discord` Cloudflare Worker.
 It is a standalone ES module using Web Crypto and Fetch. There is no Gateway
@@ -42,8 +42,8 @@ the Worker. The local publisher can exit as soon as the dashboard is posted.
 ## Publish the dashboard once
 
 Use a regular guild text channel. Keep the channel read-only for members
-and give the NCME bot **View Channel**, **Send Messages** and **Read Message
-History** for verifying edits. Administrator, Manage Messages, privileged
+and give the NCME bot **View Channel**, **Send Messages**, **Embed Links**, **Attach Files**
+and **Read Message History** for verifying edits. Administrator, Manage Messages, privileged
 intents and slash commands are unnecessary. Test with an ordinary member
 who can view and interact in that channel.
 
@@ -71,31 +71,59 @@ For an existing installation, redeploy only `worker.mjs` with the same
 bindings. Leave the permanent dashboard in place. Start a fresh session
 from it to see the new controls.
 
-Each dashboard click starts a private response (type 4, flag 64). All
-subsequent section and page changes update that message in place (type 7).
-Main Menu resets the view to the four private section buttons without
-fetching data. The dashboard should remain unchanged for other members.
+## Private tools
 
-All Commodities opens on page one in alphabetical order with 7D selected.
-Check Previous and Next, both alphabetical and price directions, and 1D,
-7D and 1M. Each page contains up to ten commodities. The Worker reads
-`stack_price` and `price_change` from the published `period_valuations`
-keys 1, 7 and 30. Missing values display as N/A. Missing prices sort last
-in both price directions. A missing 30-day comparison is expected.
+Each public dashboard button opens a separate private session. Use the
+four section buttons to switch tools and Main Menu to reset the message.
+Discord controls the background and layout of native embeds. The gold
+accent and the navy PNG chart use the website palette.
 
-Search opens a Discord modal (type 9) for a case-insensitive name fragment
-of up to 48 characters. Blank input or Clear Search resets the filter.
-Use commodity names only. The normalized filter, period, order and page
-travel in the private component IDs. No sessions are stored on the Worker.
-Pages reflect the latest published snapshot on each interaction. Results
-can shift when prices or available commodities change. Reopening All
-Commodities from the navigation resets the browser to its defaults.
+- **Price History** opens on the most traded commodity by seven-day
+  transaction count. Search for a name, choose a result and switch between
+  today (1D), seven or thirty UTC days and all published history. Dots
+  represent observed daily medians. Lines stop at missing days. Range
+  extrema use the published daily highs and lows. Current valuation is
+  always 7D. Period changes come from the corresponding published period,
+  with N/A for missing comparisons and no invented all-time comparison.
+- **All Commodities** shows ten quotes per page, defaulting to 7D. Test both
+  alphabetical and numeric directions, 1D/7D/1M, search and Clear Search.
+  Missing prices sort last. New snapshots can move rows between pages.
+- **Trending** displays the four published rankings in their original order.
+  Counts, volume changes and price changes come directly from NCME.
+- **Trade Calculator** defaults to Iron Ingot if present. Select a commodity,
+  use a preset or enter 1 to 1,000,000,000 whole items. The total uses the
+  seven-day unit price before display rounding. Multiply by nine and round
+  to the nearest coin, then split by 729, 81, 9 and 1. The separate
+  whole-nugget estimate rounds to at least one GN, like the website.
 
-Price History, Trending and Trade Calculator retain their preliminary
-summaries. No links, mentions or shop metadata are included in responses.
-During outages, use the private navigation to retry or return to Main Menu.
+Search accepts a case-insensitive name fragment of up to 48 characters.
+Only enter commodity names. The private control IDs carry filter settings
+and short item references. Search result menus page at 25 options. No user
+session data is stored. If a selected ID disappears or becomes ambiguous,
+search again.
 
-Only signed buttons and search modal submissions from the configured
+## Chart delivery and smoke test
+
+Ordinary messages use type 4 with ephemeral flag 64, then type 7 updates.
+Price views with data defer with type 5 and flag 64 for a dashboard click,
+or type 6 for an existing ephemeral message. The Worker uses `waitUntil`
+and a local indexed PNG encoder with native CompressionStream. It edits
+Discord's original response via multipart PATCH using the signed request's
+short-lived interaction token. No bot credentials are needed on the Worker.
+Disable outbound URL logging/tracing because Discord includes this token in
+the interaction webhook path. The Worker never logs the URL or follows
+redirects. Each image edit supplies exactly one new attachment. All other
+views explicitly clear attachments. If upload fails the Worker attempts a
+text-only embed with the range controls. If Discord rejects both edits,
+start another session and check permissions.
+
+After deployment, verify a chart appears in Discord and changing the range
+replaces it. Check a commodity with no trades, switch to another tool and
+confirm no previous image remains. Try two accounts and check that all edits
+stay private. Local runtime tests cannot verify production permissions,
+network latency or Discord client layout.
+
+Only signed buttons, select menus and modal submissions from the configured
 application, server, channel and bot author are accepted. Search and
 updates require an ephemeral source message. Signatures cover the original
 timestamp and bytes.
