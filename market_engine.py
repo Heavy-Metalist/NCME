@@ -23,7 +23,7 @@ SOURCE_FILE = Path("/tmp/market.json")
 OUTPUT_FILE = Path("data/market.json")
 
 VALUATION_DAYS = 30
-VALUATION_PERIODS = (1, 7, 30)
+VALUATION_PERIODS = (1, 7, 30, 90)
 DEFAULT_STACK_SIZE = 64
 CURRENCY = "GN"
 
@@ -208,12 +208,13 @@ def build_period_valuations(data):
     today = data["generated"] // 86_400_000
     buckets = defaultdict(Trades)
     for timestamp, item, _, _, quantity, paid in data["trades"]:
+        buckets[item, "all"].add(quantity, paid)
         age = today - timestamp // 86400
         for days in VALUATION_PERIODS:
             if 0 <= age < 2 * days:
                 buckets[item, days, age >= days].add(quantity, paid)
 
-    periods = {}
+    periods = {"all": {item: buckets[item, "all"].quote(None) for item in data["items"]}}
     for days in VALUATION_PERIODS:
         values = {}
         complete = data["since_day"] <= today - 2 * days + 1
@@ -353,6 +354,7 @@ def export_market_data(data, valuations, history, trends, period_valuations):
             "valuation": "30 UTC calendar days, completed-trade VWAP",
             "transaction_side": "both",
             "history": "Daily VWAP",
+            "checker": "Sales first, otherwise mean best open ask (buy) or bid (sell), GN per item",
             "timezone": "UTC",
             "trend_comparison": "7 days vs previous 7 days",
             "minimum_trend_transactions": 5
@@ -393,6 +395,7 @@ def export_market_data(data, valuations, history, trends, period_valuations):
 
         "history": history,
         "period_valuations": period_valuations,
+        "listing_averages": data["listing_averages"],
         "trends": trends
     }
 
@@ -413,7 +416,7 @@ def export_market_data(data, valuations, history, trends, period_valuations):
                 and set(exported["history"]) == ids
                 and exported["summary"]["historical_points"] > 0,
                 "Incomplete market export")
-        for days in VALUATION_PERIODS:
+        for days in (*VALUATION_PERIODS, "all"):
             require(set(exported["period_valuations"][str(days)]) == ids,
                     "Incomplete period export")
         candidate.replace(OUTPUT_FILE)

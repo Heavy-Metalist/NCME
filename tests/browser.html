@@ -128,14 +128,34 @@ async function run() {
         "Tooltip reads the latest records");
     check(first.range === "7" && first.itemId === "coal" && state.marketPeriod === "30"
         && state.sortColumn === "stack_price" && !state.sortAscending && search.value === "co"
-        && find("#market-table-body").rows.length === 1 && find(".market-price").textContent === "4 GI 4 GN",
+        && find("#market-table-body").rows.length === 1 && find(".market-price").firstChild.textContent === "4 GI 4 GN",
         "Refresh preserves filters, range, sorting and selection");
 
     check(find("#calculator-payment").textContent.includes("3 Gold Nuggets + 6 Gold Coins"),
         "Calculator multiplies before coin ceiling");
     period.value = "1";
     period.dispatchEvent(new Event("change"));
-    check(find("#calculator-total").textContent === "N/A", "No listing fallback");
+    check(find("#calculator-total").textContent === "N/A", "Legacy sales-only snapshot");
+    data.period_valuations["90"] = data.period_valuations.all = data.period_valuations["30"];
+    data.listing_averages = {coal: {ask: 1/8, bid: 1/16}};
+    await loadMarketData();
+    check(find("#calculator-source").textContent.includes("Asking price")
+        && find("#calculator-total").textContent === "8.125 GN", "Ask fallback");
+    find('[data-period="1"]').click();
+    check(find(".price-source").textContent === "Asking price", "Directory labels the ask");
+    for (const id of ["#market-side", "#calculator-side"]) {
+        find(id).value = "sell";
+        find(id).dispatchEvent(new Event("change"));
+    }
+    check(find(".price-source").textContent === "Purchase offer"
+        && find("#calculator-total").textContent === "4.0625 GN", "Sell uses bid only");
+    delete data.listing_averages.coal.bid;
+    await loadMarketData();
+    check(find("#calculator-total").textContent === "N/A" && find(".price-source").textContent === "Buy only"
+        && updates === 1, "Listing-only refresh preserves charts and direction");
+    find('[data-period="90"]').click();
+    check(find(".price-source").textContent === "Completed sales", "Sales override listings");
+    find('[data-period="30"]').click();
     period.value = "7";
     period.dispatchEvent(new Event("change"));
     const sorted = sortMarketItems(items.slice(0, 3), {
@@ -171,6 +191,7 @@ async function run() {
         () => new Response("", {status: 503}),
         () => new Response("{"),
         () => Response.json({...data, history: {}}),
+        () => Response.json({...data, listing_averages: {coal: {ask: -1}}}),
         () => Response.json({...data, version: 1}),
         () => Response.json({...data, items: items.slice(0, 1)}),
         () => Response.json({...data, generated: data.generated - 1})

@@ -80,6 +80,32 @@ function formatNumber(value, decimals = 2) {
 let pendingRefresh;
 let lastResponse;
 
+function validListingAverages(listings) {
+    return listings && typeof listings === "object" && !Array.isArray(listings)
+        && Object.values(listings).every(entry => entry && typeof entry === "object"
+            && !Array.isArray(entry) && Object.keys(entry).length > 0
+            && Object.entries(entry).every(([key, value]) => (key === "ask" || key === "bid")
+                && Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER));
+}
+
+// The selected side is the customer's. Never fall through to the opposite side.
+function checkerQuote(market, id, period, side) {
+    const sale = market.period_valuations?.[period]?.[id];
+    if (Number.isFinite(sale?.stack_price) && sale.stack_price > 0) {
+        return { ...sale, source: "Completed sales" };
+    }
+    const buy = side === "buy";
+    const unit = market.listing_averages?.[id]?.[buy ? "ask" : "bid"];
+    if (sale?.stack_price === null && Number.isFinite(unit) && unit > 0) {
+        return { unit_price: unit, stack_price: unit * 64, price_change: null,
+            source: buy ? "Asking price" : "Purchase offer" };
+    }
+    const opposite = market.listing_averages?.[id]?.[buy ? "bid" : "ask"];
+    const source = Number.isFinite(opposite) && opposite > 0
+        ? (buy ? "Sell only" : "Buy only") : "No eligible price";
+    return { unit_price: null, stack_price: null, price_change: null, source };
+}
+
 function paymentCoins(value) {
     return Math.max(1, Math.ceil(value * 9));
 }
@@ -142,6 +168,9 @@ function validateSnapshot(data) {
         price(period[id]?.unit_price) && price(period[id]?.stack_price)
         && period[id].stack_price === (period[id].unit_price === null ? null : period[id].unit_price * 64)
         && numeric(period[id]?.price_change));
+    const listings = data?.listing_averages;
+    if (listings !== undefined && !validListingAverages(listings)) throw new Error("Invalid listing averages");
+    const requiredPeriods = listings ? ["1", "7", "30", "90", "all"] : ["1", "7", "30"];
     const lists = ["most_traded", "rising_demand", "top_gainers", "top_losers"];
 
     if (data?.version !== 2 || data.valuation_days !== 30 || data.currency !== "GN"
@@ -151,7 +180,7 @@ function validateSnapshot(data) {
         || data.summary.registered_items !== data.items.length
         || new Set(data.items.map(item => item.id)).size !== data.items.length
         || !lists.every(key => Array.isArray(data.trends?.[key]) && data.trends[key].every(validItem))
-        || !["1", "7", "30"].every(key => validPeriod(data.period_valuations?.[key]))
+        || !requiredPeriods.every(key => validPeriod(data.period_valuations?.[key]))
         || !data.items.every(item => validHistory(data.history?.[item.id]))) {
         throw new Error("Invalid market snapshot");
     }
@@ -203,7 +232,15 @@ function applySnapshot(data) {
     state.marketData = data;
     state.lastUpdated = new Date(data.generated);
     updateOverview();
+    for (const key of ["90", "all"]) {
+        const available = !!data.period_valuations[key];
+        document.querySelector(`[data-period="${key}"]`).disabled = !available;
+        document.querySelector(`#calculator-period option[value="${key}"]`).disabled = !available;
+    }
 
+    if (!data.period_valuations[document.getElementById("calculator-period").value]) {
+        document.getElementById("calculator-period").value = "30";
+    }
     if (itemsChanged) {
         state.itemsById = new Map(data.items.map(item => [item.id, item]));
         state.searchIndex = data.items.map(item => ({
@@ -215,8 +252,12 @@ function applySnapshot(data) {
     } else {
         updateTradeCalculator();
     }
+    if (!data.period_valuations[state.marketPeriod]) {
+        document.querySelector('[data-period="30"]').click();
+    }
     const period = state.marketPeriod;
-    if (catalogChanged || !same(previous.period_valuations[period], data.period_valuations[period])) {
+    if (catalogChanged || !same(previous.listing_averages, data.listing_averages)
+        || !same(previous.period_valuations[period], data.period_valuations[period])) {
         state.rows.clear();
         renderMarketTable();
     }
@@ -324,10 +365,11 @@ function renderMarketTable() {
     const search = document.getElementById("item-search")
         .value.toLowerCase().trim();
 
-    const periodData =
-        state.marketData.period_valuations?.[state.marketPeriod] || {};
-
-    const items = sortMarketItems(matchingItems(search), periodData);
+    const side = document.getElementById("market-side").value;
+    const matches = matchingItems(search);
+    const periodData = Object.fromEntries(matches.map(({id}) =>
+        [id, checkerQuote(state.marketData, id, state.marketPeriod, side)]));
+    const items = sortMarketItems(matches, periodData);
     const rows = items.map(item => {
         if (state.rows.has(item.id)) return state.rows.get(item.id);
         const valuation = periodData[item.id];
@@ -355,6 +397,10 @@ function renderMarketTable() {
         price.className = "market-price";
 
         price.textContent = denominations(stackPrice);
+        const source = document.createElement("small");
+        source.className = "price-source";
+        source.textContent = valuation.source;
+        price.append(source);
         if (stackPrice != null) price.title = formatNumber(stackPrice, 6) + " GN / 64";
 
         const change = document.createElement("td");
@@ -439,7 +485,7 @@ function renderPriceChart(panel) {
     price.title = stack == null ? "" : formatNumber(stack, 6) + " GN / 64";
     const delta = quote?.price_change;
     change.textContent = (stack == null ? "" : formatNumber(stack, 4) + " GN / 64 · ")
-        + period + "D · " + formatPriceChange(delta);
+        + period + "D sales · " + formatPriceChange(delta);
     change.className = "change " + (delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral");
 
     let records = state.marketData.history?.[itemId] ?? [];
@@ -871,7 +917,9 @@ function updateTradeCalculator() {
     );
 
     const period = document.getElementById("calculator-period").value;
-    const item = state.marketData.period_valuations[period][itemId];
+    const side = document.getElementById("calculator-side").value;
+    const item = checkerQuote(state.marketData, itemId, period, side);
+    document.getElementById("calculator-source").textContent = item.source + " / 64";
 
     const stacksDisplay = document.getElementById(
         "calculator-stacks"
@@ -901,7 +949,7 @@ function updateTradeCalculator() {
     if (!item || item.unit_price === null) {
         resetCalculatorResults();
         if (itemId) document.getElementById("calculator-payment").textContent =
-            "No completed trades available for this period.";
+            side === "buy" ? "No sales or current asking prices." : "No sales or current purchase offers.";
 
         return;
     }
@@ -1002,6 +1050,7 @@ function initializeTradeCalculator() {
             content.hidden ? "▲" : "▼";
     });
 
+    document.getElementById("calculator-side").addEventListener("change", updateTradeCalculator);
     document.getElementById("calculator-period").addEventListener("change", updateTradeCalculator);
 
     // Commodity selection
@@ -1106,7 +1155,7 @@ function updateSortHeaders() {
     const labels = {
         name: "Commodity",
         stack_price: "Market Price",
-        price_change: `${state.marketPeriod}D Change`
+        price_change: state.marketPeriod === "all" ? "Change" : `${state.marketPeriod}D Change`
     };
 
     headers.forEach(button => {
@@ -1170,7 +1219,7 @@ function initializeMarketPeriods() {
 
 
     const buttons = document.querySelectorAll(
-        ".market-period-filters button"
+        ".market-period-filters [data-period]"
     );
 
     const description = document.getElementById(
@@ -1180,15 +1229,25 @@ function initializeMarketPeriods() {
     const labels = {
         "1": "Today UTC",
         "7": "Last 7 UTC days",
-        "30": "Last 30 UTC days"
+        "30": "Last 30 UTC days",
+        "90": "Last 90 UTC days",
+        all: "All available history"
     };
+    const side = document.getElementById("market-side");
+    function refreshDirectory() {
+        state.rows.clear();
+        const basis = side.value === "buy" ? "asking prices" : "purchase offers";
+        description.textContent = labels[state.marketPeriod] + " · Completed sales first, then current " + basis;
+        updateSortHeaders();
+        renderMarketTable();
+    }
+    side.addEventListener("change", refreshDirectory);
 
     buttons.forEach(button => {
 
         button.addEventListener("click", () => {
 
             state.marketPeriod = button.dataset.period;
-            state.rows.clear();
 
             buttons.forEach(btn => {
 
@@ -1198,14 +1257,7 @@ function initializeMarketPeriods() {
                 );
             });
 
-            description.textContent =
-                `VWAP · ${labels[state.marketPeriod]}`;
-
-            
-            updateSortHeaders();
-
-            renderMarketTable();
-
+            refreshDirectory();
         });
     });
 }
